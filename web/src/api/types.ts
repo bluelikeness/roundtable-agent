@@ -75,6 +75,21 @@ export interface LoginSubmitResult {
   next?: string;
 }
 
+/** 봇 DM 기록 한 줄(GET /api/bots/<봇>/dm). role: me | bot | late(늦은 답) | err */
+export interface DmLine {
+  id: number;
+  role: string;
+  text: string;
+  files: FileRef[];
+  created_at: string;
+}
+
+export interface DmList {
+  items: DmLine[];
+  /** 그 봇의 답을 기다리는 중 */
+  pending: boolean;
+}
+
 /** 바깥 입구 토큰(GET /api/inbox/tokens). 원문은 발급할 때 한 번만 온다 */
 export interface InboxTokenItem {
   id: string;

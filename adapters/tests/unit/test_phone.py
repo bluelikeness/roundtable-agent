@@ -1019,6 +1019,39 @@ def test_cue_send_after_attachment_is_old_rightmost(tmp_path):
     assert a.sel.get("send_with_attachment") == "rightmost_pre_row"
 
 
+def test_room_header_and_list_item(tmp_path, monkeypatch):
+    """2026-11-29: 봇마다 "원탁" 대화방이 있으면 거기로. 머리글에 이름이 있으면 그 방이고, 목록에서는 목록을 열기
+    전에도 있던 자리(뒤 화면 머리글)를 뺀 그 이름의 항목(글만 있으면 누를 수 있는 조상)을 누른다."""
+    from adapters.android_base import parse_hierarchy
+
+    monkeypatch.delenv("MUSE_CHAT_ROOM", raising=False)
+
+    def tv(b: str, t: str) -> str:
+        return f'<node class="android.widget.TextView" package="com.facebook.aura" text="{t}" content-desc="" clickable="false" bounds="{b}"/>'
+
+    def screen(body: str) -> object:
+        return parse_hierarchy(
+            '<hierarchy><node class="android.view.View" package="com.facebook.aura" text="" content-desc="" '
+            f'clickable="false" bounds="[0,0][1080,2200]">{body}</node></hierarchy>'
+        )
+
+    a = _bot_adapter("muse", tmp_path)
+    assert a._room_name() == "원탁"  # 비우면 "원탁"
+    in_room = screen(tv("[169,133][733,193]", "원탁") + tv("[179,1816][906,1876]", "원탁에서 메시지 보내기"))
+    other = screen(tv("[169,133][733,193]", "일상"))
+    assert a._in_room(in_room, "원탁") and not a._in_room(other, "원탁")
+    panel = screen(
+        tv("[169,133][733,193]", "원탁")  # 뒤 화면 머리글(목록을 열기 전에도 있던 자리)
+        + '<node class="android.view.View" package="com.facebook.aura" text="" content-desc="" clickable="true" bounds="[26,1295][843,1407]">'
+        + tv("[52,1328][738,1388]", "원탁") + "</node>"
+    )
+    item = a._room_item(panel, "원탁", before={(169, 133, 733, 193)})
+    assert item is not None and item.bounds.as_tuple() == (26, 1295, 843, 1407)
+    assert a._room_item(screen(tv("[52,1328][738,1388]", "일상")), "원탁") is None
+    monkeypatch.setenv("MUSE_CHAT_ROOM", "회의")
+    assert a._room_name() == "회의"
+
+
 def test_chat_room_name_from_env(tmp_path, monkeypatch):
     """Cue 대화방 이름은 계정마다 달라 레포에 넣지 않고 CUE_CHAT_ROOM 으로 준다. 없으면 그 항목은 건너뛴다."""
     a = _bot_adapter("cue", tmp_path)

@@ -1321,3 +1321,48 @@ code {
 .link.danger {
   color: var(--warn);
 }
+
+/* 봇 DM 창 */
+.dm-body {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.dm-body textarea {
+  width: 100%;
+  font: inherit;
+  resize: vertical;
+}
+.dm-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.dm-line {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+.dm-who {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dm-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dm-line.err .dm-text {
+  color: var(--warn);
+}
+.dm-line.late .dm-who {
+  color: var(--accent);
+}
+.dm-at {
+  font-size: 11px;
+  color: var(--muted);
+}

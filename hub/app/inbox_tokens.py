@@ -78,7 +78,9 @@ def guide_text(base: str, name: str, token: str) -> str:
         f"1) POST {base}/api/inbox\n"
         f"   헤더: Authorization: Bearer {token}, Content-Type: application/json\n"
         '   본문: {"room": "방 이름", "text": "보낼 내용"}\n'
-        "2) 200이고 status가 done이면 answer를 나한테 그대로 보여 줘.\n"
+        '   파일을 같이 보낼 때는 본문에 "files": [{"url": "https://파일 주소"}] 를 더해(최대 5개, https 만).\n'
+        "2) 200이고 status가 done이면 answer를 나한테 그대로 보여 줘. files가 있으면 각 url 앞에 "
+        f"{base} 를 붙여 같은 헤더로 GET 해서 그 파일도 나한테 보여 줘.\n"
         f"3) 202면 retry_after_s초 뒤 {base} + result_url 로 같은 헤더를 붙여 GET 해. done이 될 때까지 반복하고, "
         '10분이 넘으면 "원탁이 아직 처리 중"이라고 알려 줘.\n'
         "4) 404면 rooms 목록을 보여 주고 어느 방인지 물어봐.\n"

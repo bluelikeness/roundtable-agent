@@ -221,3 +221,19 @@ class InboxToken(Base):
     created_at: Mapped[datetime] = _ts()
     last_used_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)
     revoked_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)
+
+
+class BotDm(Base):
+    """봇 메뉴 "DM 보내기"의 주고받은 글(방 없이 그 봇과만). 창을 닫았다 열어도 이어 보이게 남긴다.
+
+    role: me(내가 보낸 글) | bot(봇 답) | late(시간 초과 뒤 늦게 온 답) | err(보내지 못함). files 는 허브 파일 메타 목록."""
+
+    __tablename__ = "bot_dm"
+    __table_args__ = (Index("ix_bot_dm_bot_id", "bot", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bot: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    files: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()

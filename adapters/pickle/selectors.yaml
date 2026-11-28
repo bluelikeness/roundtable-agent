@@ -28,3 +28,7 @@ login_markers:
   - Google로 계속하기
   - Sign in
   - 로그인
+# 대화방(2026-11-29 노트9): 왼쪽 위 "메뉴" → "기본 채팅"과 "추가 대화" 목록(항목 content-desc 가 대화 이름)
+room_env: PICKLE_CHAT_ROOM
+room_list:
+  - {desc_re: '^(메뉴|Menu)$'}

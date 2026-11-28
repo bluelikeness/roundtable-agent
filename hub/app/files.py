@@ -21,6 +21,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import unquote
 
@@ -80,8 +81,24 @@ async def store(
     db: AsyncSession, settings: Settings, request: Request, *, name: str | None, mime: str | None, source: str
 ) -> HubFile:
     """요청 본문을 디스크에 흘려 쓰고 행을 만든다. 상한을 넘으면 413."""
+    return await store_stream(
+        db, settings, request.stream(), name=name, mime=mime, source=source,
+        declared=request.headers.get("content-length"),
+    )
+
+
+async def store_stream(
+    db: AsyncSession,
+    settings: Settings,
+    chunks: AsyncIterator[bytes],
+    *,
+    name: str | None,
+    mime: str | None,
+    source: str,
+    declared: str | None = None,
+) -> HubFile:
+    """바이트 조각들을 디스크에 흘려 쓰고 행을 만든다(업로드·바깥 입구의 URL 내려받기). 상한을 넘으면 413."""
     limit = settings.file_max_mb * 1024 * 1024
-    declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "file_too_large")
     file_id = "f_" + secrets.token_urlsafe(16)
@@ -92,7 +109,7 @@ async def store(
     size = 0
     try:
         with tmp.open("wb") as out:
-            async for chunk in request.stream():
+            async for chunk in chunks:
                 size += len(chunk)
                 if size > limit:
                     raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "file_too_large")
@@ -139,7 +156,7 @@ def _human(n: int) -> str:
     return f"{n}B"
 
 
-def _serve(settings: Settings, row: HubFile) -> FileResponse:
+def serve_file(settings: Settings, row: HubFile) -> FileResponse:
     path = _path(settings, row.id)
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file_not_found")
@@ -183,7 +200,7 @@ async def upload(
 async def download(
     file_id: str, db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> FileResponse:
-    return _serve(settings, await _get(db, file_id))
+    return serve_file(settings, await _get(db, file_id))
 
 
 # --- 어댑터 ---
@@ -220,7 +237,7 @@ async def bot_download(
     settings: Settings = Depends(get_settings),
 ) -> FileResponse:
     _check_token(settings, x_hub_token)
-    return _serve(settings, await _get(db, file_id))
+    return serve_file(settings, await _get(db, file_id))
 
 
 # --- 보관 기간 ---

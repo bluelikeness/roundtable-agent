@@ -104,6 +104,47 @@ describe("패널 행", () => {
     expect(useStore.getState().botStatus["mock-a"].enabled).toBe(false);
   });
 
+  it("⋯ 메뉴: DM 보내기는 기록을 읽고, 보내면 답이 기록에 들어온다", async () => {
+    let sent = false;
+    let polls = 0;
+    const me = { id: 1, role: "me", text: "잘 지내?", files: [], created_at: "2026-11-29T00:00:00Z" };
+    const bot = { id: 2, role: "bot", text: "안녕하세요", files: [], created_at: "2026-11-29T00:00:05Z" };
+    const f = mockFetch((url, init) => {
+      if (url === "/api/bots/mock-a/dm" && init?.method === "POST") {
+        sent = true;
+        return { items: [me], pending: true };
+      }
+      if (url.startsWith("/api/bots/mock-a/dm?after=")) {
+        polls += 1;
+        return sent && polls > 1 ? { items: [bot], pending: false } : { items: [], pending: sent };
+      }
+      return undefined;
+    });
+    useStore.setState({ bots, botStatus: { "mock-a": st("mock-a") } });
+    render(<BotPanelBody />);
+    fireEvent.click(screen.getByRole("button", { name: "mock-a 메뉴" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "DM 보내기" }));
+    expect(useStore.getState().ui.sheet).toEqual({ kind: "dm", bot: "mock-a" });
+    cleanup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { BotDmBody } = await import("./BotDm");
+    render(<BotDmBody bot="mock-a" />);
+    await waitFor(() => expect(screen.getByText("아직 주고받은 글이 없습니다")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("mock-a 에게 보낼 글"), { target: { value: "잘 지내?" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    });
+    expect(f).toHaveBeenCalledWith(
+      "/api/bots/mock-a/dm",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ text: "잘 지내?" }) }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7000);
+    });
+    await waitFor(() => expect(screen.getByText("안녕하세요")).toBeTruthy());
+    vi.useRealTimers();
+  });
+
   it("헤더 상태 점: 문제가 있으면 느낌표, 탭하면 바텀시트", () => {
     useStore.setState({ bots, botStatus: { "mock-a": st("mock-a", { available: false, reason: "backend_down" }) } });
     render(<StatusDots />);

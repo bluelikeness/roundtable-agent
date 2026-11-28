@@ -39,20 +39,30 @@ Content-Type: application/json
 | `room` | 방 제목. 공백·대소문자 무시. 일부만 써도 겹치는 방이 하나면 그 방 |
 | `text` | 내용, 최대 4000자 |
 | `from` | 공용 토큰일 때만 쓰는 보낸이 이름(40자 이하). Agent별 토큰이면 토큰 이름으로 고정 |
+| `files` | (선택) 같이 보낼 파일 주소 목록 `[{"url": "https://…", "name": "선택"}]`, 최대 5개. 원탁이 내려받아 그 메시지의 첨부로 넣는다(https 만, 공인 주소만, 한 파일 100MB까지). `text` 없이 파일만 보내도 된다 |
 
 ## 5. 응답
 원탁은 실행 끝을 최대 15초(`HUB_INBOX_WAIT_S`) 기다린 뒤 응답한다.
 
 | 코드 | 뜻 | Agent가 할 일 |
 |---|---|---|
-| 200 `{"status":"done","answer":"…"}` | 답 나옴 | `answer`를 사용자에게 보여 준다 |
+| 200 `{"status":"done","answer":"…"}` | 답 나옴 | `answer`를 사용자에게 보여 준다. 봇이 파일을 만들었으면 `files`도 온다(아래) |
 | 200 `{"status":"failed"\|"timeout","error":"…"}` | 실행 실패 | 사유를 알린다 |
 | 202 `{"status":"running"\|"queued","result_url":"/api/inbox/runs/…","retry_after_s":15}` | 진행 중 | 6장대로 다시 받는다 |
 | 404 `{"detail":"room_not_found","rooms":[…]}` | 방 못 찾음 | 목록을 보여 주고 어느 방인지 묻는다 |
+| 422 `{"detail":"file_fetch_failed","url":"…","reason":"…"}` | 파일을 못 받음 | 이유를 알리고 다른 주소로 |
 | 401 | 토큰 틀림·폐기됨 | 토큰 확인 요청 |
 | 413 / 422 | 너무 김 / 빈 글 | 고쳐서 다시 |
 | 429 | 분당 10건 초과 | 1분 뒤 다시 |
 | 409 | 방이 사라짐 | 알린다 |
+
+### 답에 실린 파일
+그 실행에서 봇들이 만든 파일(예: 피클이 만든 영상)이 있으면 답에 `files`가 붙는다. 없으면 `files` 자체가 없다.
+```json
+{"status": "done", "answer": "…", "files": [{"id": "f_…", "name": "leaf.mp4", "mime": "video/mp4", "size": 2834011,
+  "bot": "pickle", "url": "/api/inbox/runs/<run_id>/files/f_…"}]}
+```
+`https://<원탁 도메인>` + `url`을 같은 토큰으로 GET 하면 파일을 받는다. 그 실행의 답에 실린 파일만 열린다.
 
 ## 6. 답 다시 받기 — GET result_url
 ```http

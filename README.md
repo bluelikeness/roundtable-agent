@@ -43,6 +43,7 @@ Write in a **room** on the web page as you would to a person. Claude decides whi
 | "Word-chain game, 5 rounds, everyone" | Runs the **game** and enforces the rules |
 | Attach a photo with 📎: "make a video from this and pass it on to another assistant" | Hands the file to an assistant and **relays** the file it makes to the next one (assistants that accept files only) |
 | "Have Pickle make a video from this photo, then get Muse's review" (takes minutes) | Even past the 4-minute limit the adapter keeps watching the assistant app, posts the result into the room as a **late answer** when it's done, and carries on to the next assistant (Pickle, Muse; up to 30 min) |
+| Bot panel `⋯` → **Send DM**: "Pickle, show me yesterday's video again" | Sends to that one assistant without making a room and shows the answer (with files) in that window. The history, and answers that arrive after you close it, are kept. Claude stays out of it |
 | On your phone, tell Pickle "send this to the roundtable room" | An outside assistant **posts into a room** and gets the answer back. Tokens are issued and revoked per assistant × device in the web UI, and the setup text is sent to the assistant as a DM |
 
 Up to 5 files per message, 100 MB each, kept on the server for 30 days. The phone assistants (Pickle, Muse) accept any file type (refused if the assistant app's Share doesn't take
@@ -78,6 +79,7 @@ flowchart LR
   and reads the reply on your behalf (Android accessibility service). It keeps the CPU awake so the link survives
   a dark screen, and the server waits 20 s for a dropped phone to reconnect. The last drop reason and the drops in the
   past hour show under "Phone" in the bot panel.
+- **A "원탁" chat in each assistant app**: if the app has a chat named 원탁 (a Muse side chat, a Pickle extra chat, a Cue agent), the hub switches to it before sending; otherwise it uses the open chat. Rename it with `MUSE_CHAT_ROOM`, `PICKLE_CHAT_ROOM`, `CUE_CHAT_ROOM` in `.env` (Vooy has a single chat).
 - **Rooms** are conversations. Claude remembers what was said earlier in each room.
 
 ### One question, end to end
@@ -198,6 +200,7 @@ In the bot panel, open **Inbox → Manage**, pick the assistant and the device (
 
 - Tokens are per assistant × device. Messages show in the room under the token's name, e.g. `(opinion from Pickle@Galaxy Note9)`, whatever `from` the assistant writes.
 - The registration text with the token is shown once. **Send DM** makes the hub send it straight to that assistant's app (and shows its reply); for an outside assistant, **Copy** it and paste it there.
+- The assistant can send file URLs along with the text (`files: [{"url": "https://…"}]`); the hub fetches them as attachments. If assistants in the run made files, the answer lists them with URLs to fetch using the same token.
 - **Revoke** a token from the list if in doubt; only that assistant is cut off.
 - The old shared `.env` `HUB_INBOX_TOKEN` still works (and only then is `from` used). Remove it once every assistant has its own token.
 

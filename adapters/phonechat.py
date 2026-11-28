@@ -37,6 +37,10 @@ selectors.yaml 키 (input·input_u2·send 는 셀렉터 하나 또는 후보 목
                 (2026-11-27 노트9: 피클 "사진 저장", 뮤즈 "다운로드")
   share_steps   첨부: 공유하기로 파일을 넘긴 뒤 앱이 띄우는 중간 화면에서 차례로 누를 셀렉터 목록(대화 고르기 등).
                 보이는 것만 누르고, 끝나면 입력창이 보여야 한다. {name_env: 환경변수} 는 chat_tabs 와 같다
+  room_env      대화방 이름을 담은 환경변수(예: MUSE_CHAT_ROOM, 비면 "원탁"). 보내기 전에 머리글이 그 이름이 아니면
+                room_list 를 눌러 대화 목록을 열고 그 이름의 항목을 누른다. 목록에 없으면 닫고 지금 대화로 보낸다
+                (ROOM_RECHECK_S 동안은 다시 찾지 않는다). 2026-11-29: 봇마다 "원탁" 대화방이 있으면 거기로 보낸다
+  room_list     대화 목록을 여는 버튼 셀렉터 목록(뮤즈 "사이드 패널 열기", 피클 "메뉴", Cue "채팅")
   share_leave_first  true 면 공유하기 전에 뒤로가기로 앱 화면을 닫는다. 이미 떠 있는 앱이 공유를 무시하는 경우
                 (2026-11-28 노트9 Cue: 대화가 열려 있으면 공유해도 아무 일이 없고, 닫혀 있으면 "보내기…" 화면이 떴다)
   send_with_attachment  rightmost_pre_row: 첨부를 붙인 질문은 글 넣기 전 입력줄 맨 오른쪽 자리의 버튼을 전송으로 누른다
@@ -211,6 +215,7 @@ class PhoneChatAdapter(AndroidAdapter):
             self.accepts_files = tuple(self.android.accepts_files)
         self._files_since_ms: int | None = None
         self._attached = False  # 이번 질문에 첨부를 붙였는지(send_with_attachment)
+        self._room_missing_until = 0.0  # 대화방을 못 찾았으면 이때까지 다시 찾지 않는다
         self._collected: set[int] = set()  # 이미 가져온 저장 파일(시계 여유 때문에 다음 질문에서 다시 보이지 않게)
 
     # --- 화면 읽기 ---------------------------------------------------------
@@ -289,6 +294,76 @@ class PhoneChatAdapter(AndroidAdapter):
                 return
         raise BackendDown(f"{self.name} 대화 입력창을 찾지 못함(셀렉터 확인 필요)")
 
+    ROOM_RECHECK_S = 600.0
+    ROOM_DEFAULT = "원탁"
+
+    def _room_name(self) -> str:
+        env = self.sel.get("room_env")
+        if not env:
+            return ""
+        return (os.environ.get(str(env)) or self.ROOM_DEFAULT).strip()
+
+    def _header_limit(self, root: UiNode) -> int:
+        win = self.app_window(root) if self.phone_mode else None
+        top, bottom = (win.top, win.bottom) if win is not None else (0, root.bounds.bottom or 2000)
+        return top + max(150, (bottom - top) // 8)
+
+    def _named(self, root: UiNode, name: str) -> list[UiNode]:
+        return [n for n in self._app_nodes(root) if not n.bounds.empty and name in (n.text.strip(), n.desc.strip())]
+
+    def _in_room(self, root: UiNode, name: str) -> bool:
+        """머리글(앱 창 위쪽 1/8)에 그 이름만 적힌 글이 있으면 그 대화방이다."""
+        limit = self._header_limit(root)
+        return any(n.bounds.top < limit for n in self._named(root, name))
+
+    def _room_item(self, root: UiNode, name: str, before: set[tuple] | None = None) -> UiNode | None:
+        """목록에서 그 이름의 항목(누를 수 있는 노드, 글만 있으면 누를 수 있는 조상). 목록을 열기 전에도 그 자리에
+        있던 것(뒤 화면의 머리글 등)은 뺀다. Cue 서랍은 목록이 화면 맨 위부터라 머리글 띠로는 가를 수 없다."""
+        for n in self._named(root, name):
+            if before and n.bounds.as_tuple() in before:
+                continue
+            node: UiNode | None = n
+            for _ in range(4):
+                if node is None or node.clickable:
+                    break
+                node = node.parent
+            if node is not None and node.clickable:
+                return node
+        return None
+
+    async def _ensure_room(self) -> None:
+        """보내기 전: 대화방(room_env)이 있으면 그 방으로. 없거나 못 찾으면 지금 대화 그대로(기록만 남긴다)."""
+        name = self._room_name()
+        if not name or not self.phone_mode or time.monotonic() < self._room_missing_until:
+            return
+        root = await self.tree()
+        if self._in_room(root, name):
+            return
+        before = {n.bounds.as_tuple() for n in self._named(root, name)}
+        opener = find_first(root, self.sel.get("room_list") or [])
+        if opener is None:
+            log.info("대화방 '%s': 목록 버튼이 보이지 않음 → 지금 대화로 보냄", name)
+            return
+        await self.tap(opener)
+        item = None
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 3.0
+        while item is None and loop.time() < end:
+            await asyncio.sleep(0.6)
+            item = self._room_item(await self.tree(), name, before)
+        if item is None:
+            await self.device.press("back")
+            await asyncio.sleep(0.8)
+            self._room_missing_until = time.monotonic() + self.ROOM_RECHECK_S
+            log.info("대화방 '%s' 이(가) 목록에 없음 → 지금 대화로 보냄(%.0f분 뒤 다시 찾음)", name, self.ROOM_RECHECK_S / 60)
+            if await self._wait_input(3) is None:
+                await self._ensure_ready()
+            return
+        await self.tap(item)
+        if await self._wait_input(6) is None:
+            raise BackendDown(f"{self.name}: 대화방 '{name}' 을(를) 열었지만 입력창이 보이지 않음")
+        log.info("대화방 '%s' 으로 옮김", name)
+
     async def _wait_input(self, timeout_s: float, or_tabs: bool = False) -> UiNode | None:
         """입력창이 보일 때까지. or_tabs 면 눌러 볼 대화 탭·입력줄 버튼이 보여도 멈춘다(앱이 뜬 것)."""
         loop = asyncio.get_running_loop()
@@ -343,6 +418,10 @@ class PhoneChatAdapter(AndroidAdapter):
             await self.ensure_device()
             if self.sel.get("share_leave_first"):
                 await self._leave_app()
+            elif self.sel.get("room_env"):
+                # 공유하기는 앱이 마지막에 연 대화로 들어간다. 먼저 그 앱의 대화방(원탁)을 열어 둔다
+                await self._ensure_ready()
+                await self._ensure_room()
             try:
                 res = await self.device.share(self.android.package, staged)
             except PhoneCommandFailed as e:
@@ -511,6 +590,9 @@ class PhoneChatAdapter(AndroidAdapter):
         self._thread = thread
         if self.phone_mode and await self.device.current_package() != self.android.package:
             await self._ensure_ready()  # 재전송: 첫 전송 뒤 홈으로 나가 있다
+        if not self._attached:
+            # 첨부를 붙인 뒤에는 옮기지 않는다(공유하기로 붙은 파일이 그 대화에 남는다)
+            await self._ensure_room()
         await self.before_send()
         if hasattr(self.device, "app_version") and time.monotonic() - self._profile_at > self.PROFILE_TTL_S:
             # 세션 동안 바뀌지 않는 값이라 보낼 때마다 묻지 않는다(앱 업데이트는 길어야 PROFILE_TTL_S 늦게 반영)

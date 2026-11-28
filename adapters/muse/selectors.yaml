@@ -25,3 +25,7 @@ login_markers:
   - 로그인
   - Continue with Facebook
   - Instagram으로 계속
+# 대화방(2026-11-29 노트9): 왼쪽 위 "사이드 패널 열기" → "사이드 채팅" 목록의 대화 이름(글). 원탁 방이 있으면 거기로
+room_env: MUSE_CHAT_ROOM
+room_list:
+  - {desc_re: '^(사이드 패널 열기|Open side panel)$'}

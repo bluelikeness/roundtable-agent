@@ -23,15 +23,17 @@ import uuid
 from collections import deque
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_sessionmaker
+from app.files import MAX_ATTACHMENTS, serve_file
+from app.inbox_files import FetchError, FileIn, fetch_all, run_files
 from app.inbox_tokens import inbox_open, sender_for
-from app.models import ChatSession, Message, MessageRole, Run, RunStatus
+from app.models import ChatSession, HubFile, Message, MessageRole, Run, RunStatus
 from app.runs import SendError
 
 router = APIRouter(prefix="/api")
@@ -45,8 +47,10 @@ _FINISHED = {RunStatus.done, RunStatus.failed, RunStatus.timeout}
 
 class InboxIn(BaseModel):
     room: str = Field(min_length=1, max_length=200)
-    text: str = Field(min_length=1)
+    text: str = ""
     sender: str = Field(default="외부", alias="from", max_length=40)
+    # 보낼 파일: 파일 주소(URL). 허브가 내려받아 그 메시지의 첨부로 넣는다(inbox_files.py)
+    files: list[FileIn] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 def _norm(s: str | None) -> str:
@@ -150,6 +154,10 @@ async def _result(run_id: uuid.UUID) -> dict | None:
         msgs = (await db.execute(q.order_by(Message.seq))).scalars().all()
         finals = [m for m in msgs if (m.structured or {}).get("kind") == "final"]
         out["answer"] = finals[-1].raw if finals else ""
+        # 그 실행에서 봇들이 만든 파일. 있을 때만 싣고, 같은 토큰으로 받아 갈 주소를 붙인다
+        files = await run_files(db, run.session_id, um.seq, nxt)
+        if files:
+            out["files"] = [{**f, "url": f"{_result_url(run.id)}/files/{f['id']}"} for f in files]
         return out
 
 
@@ -175,7 +183,7 @@ async def inbox(
 ) -> JSONResponse:
     fixed = await _check_token(request, settings, db)
     text = body.text.strip()
-    if not text:
+    if not text and not body.files:
         raise HTTPException(422, "empty_text")
     if len(text) > settings.inbox_max_chars:
         raise HTTPException(413, "text_too_long")
@@ -187,9 +195,13 @@ async def inbox(
             {"detail": "room_not_found", "rooms": names}, status_code=404
         )
     sender = fixed or body.sender.strip() or "외부"
+    try:
+        file_ids = await fetch_all(db, settings, body.files, sender)
+    except FetchError as e:
+        return JSONResponse({"detail": "file_fetch_failed", "url": e.url, "reason": e.reason}, status_code=422)
     manager = request.app.state.run_manager
     try:
-        ack = await manager.send(session.id, f"({sender}에서 보낸 의견) {text}", None)
+        ack = await manager.send(session.id, f"({sender}에서 보낸 의견) {text}", None, file_ids or None)
     except SendError as e:
         raise HTTPException(409, e.code) from None
     run_id = ack.payload.run_id
@@ -205,6 +217,25 @@ async def inbox(
     if res is None:  # 방금 넣은 실행이라 없을 수 없다
         raise HTTPException(500, "run_missing")
     return _reply(res, settings.inbox_wait_s)
+
+
+@router.get("/inbox/runs/{run_id}/files/{file_id}")
+async def inbox_file(
+    run_id: uuid.UUID,
+    file_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    """답에 실린 파일 받기. 입구로 들어온 실행이고, 그 실행의 답에 실린 파일만 준다."""
+    await _check_token(request, settings, db)
+    res = await _result(run_id)
+    if res is None or file_id not in {f["id"] for f in res.get("files") or []}:
+        raise HTTPException(404, "file_not_found")
+    row = await db.get(HubFile, file_id)
+    if row is None:
+        raise HTTPException(404, "file_not_found")
+    return serve_file(settings, row)
 
 
 @router.get("/inbox/runs/{run_id}")

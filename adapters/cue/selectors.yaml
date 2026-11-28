@@ -37,3 +37,7 @@ share_steps:
   - {name_env: CUE_CHAT_ROOM}
 # 그림이 붙으면 입력줄 오른쪽 두 버튼 중 맨 오른쪽이 ↑ 전송(2026-11-28 사용자 확인, 노트9)
 send_with_attachment: rightmost_pre_row
+# 대화방(2026-11-29 노트9): 다른 에이전트 대화가 열려 있으면 왼쪽 위 "채팅" → 서랍의 에이전트 목록에서 CUE_CHAT_ROOM
+room_env: CUE_CHAT_ROOM
+room_list:
+  - {desc_re: '^(채팅|Chats?)$', clickable: true}
