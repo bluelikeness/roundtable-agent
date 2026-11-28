@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { setUnauthorizedHandler } from "../api/rest";
 import { BotLogsBody } from "../features/bots/BotLogs";
+import { InboxTokensBody } from "../features/bots/InboxTokens";
 import { BotPanel, BotPanelBody, StatusDots } from "../features/bots/BotPanel";
 import { LoginSheetBody } from "../features/bots/LoginSheet";
 import { Sheet } from "../features/bots/Sheet";
@@ -37,6 +38,13 @@ function Account() {
 function ActiveSheet() {
   const sheet = useStore((s) => s.ui.sheet);
   if (!sheet) return null;
+  if (sheet.kind === "inbox") {
+    return (
+      <Sheet title="바깥 입구" onClose={closeSheet} testId="inbox-sheet">
+        <InboxTokensBody />
+      </Sheet>
+    );
+  }
   if (sheet.kind === "login") {
     return (
       <Sheet title={`${sheet.bot} 재로그인`} onClose={closeSheet} testId="login-sheet">

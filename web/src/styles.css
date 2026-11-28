@@ -1251,3 +1251,73 @@ code {
     margin: 12px 0 0;
   }
 }
+
+/* 바깥 입구(봇별 토큰) */
+.inbox-section {
+  margin-top: 10px;
+}
+.inbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.inbox-body {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.inbox-h {
+  font-size: 14px;
+  margin: 8px 0 0;
+}
+.inbox-form {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  align-items: center;
+}
+.inbox-form input,
+.inbox-form select {
+  min-width: 0;
+  font-size: 14px;
+  padding: 4px 6px;
+}
+.inbox-form button {
+  grid-column: 2;
+  justify-self: start;
+}
+.inbox-issued {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.inbox-issued textarea {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+.inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.inbox-list li {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+.hint.warn {
+  color: var(--warn);
+}
+.link.danger {
+  color: var(--warn);
+}

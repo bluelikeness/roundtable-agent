@@ -203,3 +203,21 @@ class HubFile(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[datetime] = _ts()
+
+
+class InboxToken(Base):
+    """바깥 입구(/api/inbox) 토큰. 봇×기기마다 하나(예: "피클@갤럭시 노트9"). 토큰 원문은 두지 않고 SHA-256 만.
+
+    보낸이 이름은 이 name 으로 고정한다(본문의 from 은 무시). 폐기하면 revoked_at 이 찍히고 더는 통과하지 않는다."""
+
+    __tablename__ = "inbox_token"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    bot: Mapped[str | None] = mapped_column(String(64))  # 허브 봇 이름(안내 DM 을 보낼 어댑터). 바깥 봇이면 None
+    device: Mapped[str | None] = mapped_column(String(120))  # 휴대폰 이름(게이트웨이 표기). 기기와 무관하면 None
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    hint: Mapped[str] = mapped_column(String(12), nullable=False)  # 목록에서 알아볼 앞 몇 글자
+    created_at: Mapped[datetime] = _ts()
+    last_used_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)

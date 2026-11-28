@@ -138,6 +138,8 @@ services:
     environment:
       ADAPTER_NAME: pickle-phone
       HUB_WEBHOOK_URL: http://webhook-sink:8000/internal/bot-status
+      # 늦은 답: 가짜 앱은 답 알림이 없어 다시 보는 간격을 줄인다
+      FOLLOWUP_POLL_S: "5"
       ANDROID_DEVICE_FACTORY: adapters.phone.device:PhoneDevice
       PHONE_GATEWAY_URL: http://test-phone-gateway-pickle:9200
     secrets:
@@ -193,6 +195,8 @@ services:
     environment:
       ADAPTER_NAME: muse-phone
       HUB_WEBHOOK_URL: http://webhook-sink:8000/internal/bot-status
+      # 늦은 답: 가짜 앱은 답 알림이 없어 다시 보는 간격을 줄인다
+      FOLLOWUP_POLL_S: "5"
       ANDROID_DEVICE_FACTORY: adapters.phone.device:PhoneDevice
       PHONE_GATEWAY_URL: http://test-phone-gateway-muse:9200
     secrets:

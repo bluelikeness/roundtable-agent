@@ -12,6 +12,8 @@ min_interval_s: 3
 progress_patterns: ['^\s*(처리\s?중|Processing|Thinking)[.…]*\s*$']
 question_patterns: ['\?$']
 health: {probe_interval_s: 300}
+# 늦은 답(2026-11-27): 시간 초과 뒤에도 30분까지 지켜보다 답이 끝나면 그 방에 넣는다(피클 영상 약 10분)
+followup: {max_s: 1800, poll_s: 90}
 hub_webhook: http://hub-api:8000/internal/bot-status
 android:
   package: com.facebook.aura

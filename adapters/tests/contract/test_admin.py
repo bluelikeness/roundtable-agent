@@ -87,3 +87,14 @@ async def test_confirmation_is_not_retried(target: Target):
     async with target.admin() as c:
         last = [x for x in (await c.get("/logs")).json() if x["thread_id"] == thread][-1]
     assert not last.get("retried")
+
+
+async def test_dm_sends_like_ask(target: Target):
+    """허브가 봇에게 보내는 글(바깥 입구 안내문). 평소 ask 와 같은 길로 보내고 AskResult 를 돌려준다."""
+    async with target.admin() as c:
+        r = await c.post("/dm", json={"text": target.driver.normal_text("원탁 안내")})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True and body["raw"]
+        assert (await c.post("/dm", json={"text": ""})).status_code == 400
+        assert (await c.post("/dm", content=b"not json")).status_code == 400

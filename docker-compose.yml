@@ -45,6 +45,8 @@ services:
       HUB_RUNNER_URL: http://runner:8700
       # 바깥 입구 POST /api/inbox 토큰(비면 닫힘). 피클 등이 방에 의견을 넣을 때 쓴다
       HUB_INBOX_TOKEN: ${HUB_INBOX_TOKEN:-}
+      # 봇별 바깥 입구 안내문에 넣을 원탁 주소(PUBLIC_HOST 가 있으면 https://PUBLIC_HOST)
+      HUB_PUBLIC_URL: ${PUBLIC_HOST:+https://${PUBLIC_HOST}}
       # 봇 상태 패널 "사용할 폰"(우선 휴대폰 바꾸기)
       HUB_PHONE_GATEWAY_URL: http://phone-gateway:9200
     secrets:

@@ -19,6 +19,12 @@ const MODEL_NAMES: [RegExp, string][] = [
   [/SM-[XTP]\d{3}/i, "갤럭시 탭"],
 ];
 
+/** 짧은 기기 이름(토큰 이름 등): 알려진 모델은 "갤럭시 노트9", 아니면 기기 이름 앞부분 */
+export function phoneShort(device: string): string {
+  const hit = MODEL_NAMES.find(([re]) => re.test(device));
+  return hit ? hit[1] : device.replace(/^samsung\s+/i, "").split(" · ")[0];
+}
+
 export function phoneLabel(device: string): string {
   const hit = MODEL_NAMES.find(([re]) => re.test(device));
   return hit ? `${hit[1]} (${device.replace(/^samsung\s+/i, "")})` : device;
@@ -27,6 +33,31 @@ export function phoneLabel(device: string): string {
 /** 우선 폰을 골랐는데 아직 그 폰이 붙지 않았다 */
 export function switching(p: PhoneOut): boolean {
   return !!p.prefer && !(p.current ?? "").includes(p.prefer);
+}
+
+function ago(s: number): string {
+  if (s < 60) return `${s}초 전`;
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  return `${Math.floor(s / 3600)}시간 전`;
+}
+
+/** 폰 연결이 자주 끊기는지·왜 끊겼는지. 끊긴 적 없으면 아무것도 보이지 않는다 */
+export function dropNote(row: PhoneRow | undefined) {
+  if (!row) return null;
+  const d = row.last_drop;
+  const old = row.cpu_awake === false || row.cpu_awake === null;
+  if (!d && !old) return null;
+  return (
+    <div className={`hint${d && d.drops_1h >= 3 ? " warn" : ""}`} data-testid="phone-drop">
+      {d && (
+        <>
+          최근 1시간 끊김 {d.drops_1h}번 · 마지막 {ago(d.ago_s)}: {d.reason ?? "이유 모름"}
+          {d.phone_said ? ` (폰: ${d.phone_said})` : ""}
+        </>
+      )}
+      {old && <div>워커 앱이 옛 버전이라 화면이 꺼지면 끊길 수 있습니다. 워커를 업데이트하세요.</div>}
+    </div>
+  );
 }
 
 const POLL_MS = 3000;
@@ -100,6 +131,7 @@ export function PhoneSection() {
           {switching(phone) && (
             <div className="hint">고른 폰에서 워커 앱이 켜져 있어야 합니다. 붙으면 봇 상태를 다시 확인합니다.</div>
           )}
+          {dropNote(rows.find((r) => r.device === phone.current) ?? rows.find((r) => r.device === phone.prefer))}
         </>
       )}
     </section>

@@ -14,8 +14,10 @@ from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
 from app.files import internal as files_internal_router
 from app.files import purge_loop
+from app.followup import router as followup_router
 from app.files import router as files_router
 from app.inbox import router as inbox_router
+from app.inbox_tokens import router as inbox_tokens_router
 from app.runner_client import RemoteRunner
 from app.runs import RunManager
 from app.ws import router as ws_router
@@ -55,8 +57,10 @@ app.include_router(ws_router)
 app.include_router(bots_router)
 app.include_router(internal_router)
 app.include_router(inbox_router)
+app.include_router(inbox_tokens_router)
 app.include_router(files_router)
 app.include_router(files_internal_router)
+app.include_router(followup_router)
 
 
 @app.get("/healthz")

@@ -49,6 +49,8 @@ class PhoneDevice:
         self._busy = 0
         self._held = 0
         self._idle_task: asyncio.Task | None = None
+        # is_booted 가 False 일 때 그 이유(연결 끊김의 이유·횟수, 보안 잠금 등). 봇 상태·로그에 그대로 싣는다
+        self.unavailable_reason: str | None = None
 
     # --- HTTP -------------------------------------------------------------
 
@@ -195,14 +197,19 @@ class PhoneDevice:
 
         보안 잠금(PIN·패턴·지문)이 있는데 꺼졌거나 잠겼으면 False(풀지 않는다). secure 를 모르는 옛 워커는 켜짐·풀림만 본다.
         """
+        self.unavailable_reason = None
         try:
             st = await self.state()
         except BackendDown as e:
             log.info("휴대폰 상태 확인 실패: %s", e)
+            self.unavailable_reason = str(e)
             return False
         if st.get("screen_on") and not st.get("locked"):
             return True
-        return st.get("secure") is False
+        if st.get("secure") is False:
+            return True
+        self.unavailable_reason = "휴대폰 화면이 꺼졌거나 잠겨 있고 보안 잠금이 있음(사람이 풀어야 함)"
+        return False
 
     async def wake(self) -> None:
         """화면을 쓰기 전에: 꺼졌거나 잠금화면이면 깨운다. 깨울 수 없으면(보안 잠금 등) BackendDown."""

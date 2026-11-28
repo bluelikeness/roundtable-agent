@@ -46,7 +46,10 @@ export function BotLogsBody({ bot }: { bot: string }) {
             <td>{cell(r.text ?? r.input).slice(0, 40)}</td>
             <td>{cell(r.ok)}</td>
             <td>{cell(r.latency_ms)}</td>
-            <td>{cell(r.error)}</td>
+            <td>
+              {cell(r.error)}
+              {r.detail ? <div className="muted">{cell(r.detail).slice(0, 200)}</div> : null}
+            </td>
           </tr>
         ))}
       </tbody>

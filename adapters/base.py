@@ -256,6 +256,16 @@ class HealthConfig(BaseModel):
     probe_interval_s: float = 300
 
 
+class FollowupConfig(BaseModel):
+    """시간 초과로 끝난 ask 의 답을 나중에 받아 허브 방에 넣는다(POST /internal/followup). max_s 0 이면 끈다.
+
+    봇이 몇 분 넘게 일하는 경우(피클 영상 약 10분)를 위해. 그동안 같은 봇에 새 ask 가 오면 그만둔다."""
+
+    max_s: float = 0  # 시간 초과 뒤 이만큼 더 지켜본다
+    poll_s: float = 90  # 다시 볼 간격(휴대폰은 그 전에 답 알림이 오면 바로 본다)
+    window_s: float = 30  # 한 번 볼 때 답이 멈췄는지 지켜보는 시간
+
+
 class AdapterConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -267,6 +277,7 @@ class AdapterConfig(BaseModel):
     question_patterns: list[str] = Field(default_factory=list)
     min_interval_s: float | None = None
     health: HealthConfig = Field(default_factory=HealthConfig)
+    followup: FollowupConfig = Field(default_factory=FollowupConfig)
     hub_webhook: str | None = None
     # 허브 파일 보관함(내부망). 비면 hub_webhook 의 주소로 <origin>/internal/files 를 쓴다
     hub_files: str | None = None
@@ -281,6 +292,8 @@ class AdapterConfig(BaseModel):
             data["hub_webhook"] = os.environ["HUB_WEBHOOK_URL"]
         if os.environ.get("HUB_FILES_URL"):
             data["hub_files"] = os.environ["HUB_FILES_URL"]
+        if os.environ.get("FOLLOWUP_POLL_S"):  # 계약 테스트(가짜 앱은 답 알림이 없다)
+            data.setdefault("followup", {})["poll_s"] = float(os.environ["FOLLOWUP_POLL_S"])
         return cls.model_validate(data)
 
 
@@ -351,6 +364,10 @@ class BotAdapter(ABC):
         self.logs: deque[dict[str, Any]] = deque(maxlen=500)
         self._login: LoginFlow | None = None
         self._bg: set[asyncio.Task] = set()
+        # 늦은 답: 마지막 _run 이 전송까지 마친 thread_id 와 시간 초과 뒤 지켜보는 작업
+        self._down_detail: str | None = None  # 마지막 상태 확인 실패 이유(로그에 같은 이유를 거듭 남기지 않게)
+        self._sent_thread: str | None = None
+        self._followup_task: asyncio.Task | None = None
 
     # --- 봇별 구현 훅 -------------------------------------------------------
 
@@ -415,6 +432,9 @@ class BotAdapter(ABC):
             log.exception("ask 내부 오류")
             record["detail"] = f"{type(e).__name__}: {e}"
             res = self._fail("internal", t0)
+        if res.error == "timeout" and self._sent_thread is not None and self._sent_thread == thread_id:
+            if self._start_followup(self._sent_thread):
+                record["followup"] = True
         record.update(ok=res.ok, error=res.error, latency_ms=res.latency_ms, message_ids=res.message_ids)
         self.logs.append(record)
         return res
@@ -464,6 +484,9 @@ class BotAdapter(ABC):
             record["detail"] = "queue full"
             return self._fail("rate_limited", t0)
 
+        # 새 질문이 오면 앞 질문의 늦은 답은 그만 기다린다(화면 기준점이 바뀐다)
+        self._cancel_followup()
+
         # queued: 큐 대기도 timeout_s 에 포함. 큐에서만 max_wait_s 를 넘으면 rate_limited + cooldown
         self._waiting += 1
         acquired = False
@@ -502,6 +525,7 @@ class BotAdapter(ABC):
         if gap > 0:
             await asyncio.sleep(min(gap, max(0.0, deadline - time.monotonic())))
 
+        self._sent_thread = None
         if reset:
             await self.reset(thread_id)
         thread = self.threads.get(thread_id) or Thread(thread_id=thread_id)
@@ -530,6 +554,7 @@ class BotAdapter(ABC):
             except TimeoutError:
                 raise BotTimeout("sending 단계 시간 초과") from None
             self._last_send_mono = time.monotonic()
+            self._sent_thread = thread_id
 
             # waiting: blind_resend 면 1회차는 잔여 시간의 절반까지, 무응답이면 같은 text 를 한 번 더 보낸다.
             # 아니면 끝까지 기다리고, _collect 가 "보낸 질문이 없음"(SendLost)을 알릴 때만 다시 보낸다
@@ -566,13 +591,7 @@ class BotAdapter(ABC):
             return self._fail("timeout", t0)
 
         sd = structured.dump()
-        thread.last_action_ids = [b.action_id for b in structured.buttons or []]
-        if structured.confirmation_required:
-            thread.last_action_ids.append(structured.confirmation_required.action_id)
-        thread.pending_confirmation = structured.confirmation_required is not None
-        thread.message_count += 1 + len(msgs)
-        thread.last_at = utcnow_iso()
-        self._save_threads()
+        self._remember(thread, structured, 1 + len(msgs))
 
         latency = self._elapsed_ms(t0)
         self._latencies.append(latency)
@@ -587,6 +606,106 @@ class BotAdapter(ABC):
             latency_ms=latency,
             message_ids=[m.id for m in msgs],
         )
+
+    def _remember(self, thread: Thread, structured: Structured, count: int) -> None:
+        """답의 버튼·확정 요청을 다음 [tap:] 을 위해 기억한다."""
+        thread.last_action_ids = [b.action_id for b in structured.buttons or []]
+        if structured.confirmation_required:
+            thread.last_action_ids.append(structured.confirmation_required.action_id)
+        thread.pending_confirmation = structured.confirmation_required is not None
+        thread.message_count += count
+        thread.last_at = utcnow_iso()
+        self._save_threads()
+
+    # --- 늦은 답 -----------------------------------------------------------
+
+    def _followup_url(self) -> str | None:
+        hook = self.config.hub_webhook or self.config.hub_files
+        m = re.match(r"^(https?://[^/]+)", hook or "")
+        return f"{m.group(1)}/internal/followup" if m else None
+
+    def _start_followup(self, thread_id: str) -> bool:
+        if self.config.followup.max_s <= 0 or not self._followup_url():
+            return False
+        self._cancel_followup()
+        task = asyncio.get_running_loop().create_task(self._followup_loop(thread_id), name=f"followup:{self.name}")
+        self._followup_task = task
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+        log.info("시간 초과: 최대 %.0f초 더 지켜보고 답이 오면 방에 넣음", self.config.followup.max_s)
+        return True
+
+    def _cancel_followup(self) -> None:
+        task, self._followup_task = self._followup_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            log.info("새 질문: 앞 질문의 늦은 답은 그만 기다림")
+
+    async def _followup_wait(self, seconds: float) -> None:
+        """다음에 다시 보기까지 기다린다. 휴대폰은 답 알림이 오면 일찍 깬다(AndroidBase)."""
+        await asyncio.sleep(seconds)
+
+    FOLLOWUP_RETRY_S = 10.0  # 늦은 답을 보다 휴대폰이 끊겼을 때 다시 보기까지(그다음 _followup_wait 가 또 기다린다)
+
+    async def _before_followup_extract(self) -> None:
+        """늦은 답을 추출하기 직전. 봇이 결과 파일을 글보다 늦게 띄우는 앱은 여기서 기다린다(PhoneChatAdapter)."""
+
+    async def _followup_loop(self, thread_id: str) -> None:
+        f = self.config.followup
+        end = time.monotonic() + f.max_s
+        try:
+            while (left := end - time.monotonic()) > 0:
+                try:
+                    await self._followup_wait(min(f.poll_s, left))
+                    async with self._lock:
+                        thread = self.threads.get(thread_id)
+                        if thread is None:
+                            return
+                        until = time.monotonic() + f.window_s
+                        msgs, _ = await self._wait_reply(thread, until)
+                        # 침묵·입력 중 아님으로 멈춘 답만 받는다(창 끝에 걸린 답은 아직 쓰는 중일 수 있다)
+                        if not msgs or time.monotonic() >= until:
+                            continue
+                        await self._before_followup_extract()
+                        raw, structured = await self._extract(msgs)
+                        self._remember(thread, structured, len(msgs))
+                except BackendDown as e:
+                    # 휴대폰이 잠깐 끊겼거나 화면을 못 쓰는 동안. 봇은 일을 계속하므로 남은 시간 동안 다시 본다
+                    # (2026-11-28 노트9: 화면이 꺼지면 몇 분마다 끊겼다 다시 붙었다)
+                    log.info("늦은 답: 지금은 봇 앱을 볼 수 없음(%s) → 다음에 다시 봄", e)
+                    await asyncio.sleep(min(self.FOLLOWUP_RETRY_S, max(0.0, end - time.monotonic())))
+                    continue
+                await self._post_followup(thread_id, raw, structured)
+                return
+            log.info("늦은 답: %.0f초 동안 답이 끝나지 않아 그만둠", f.max_s)
+        except asyncio.CancelledError:
+            raise
+        except AdapterError as e:
+            self._note_failure(e)
+            log.info("늦은 답 확인 실패: %s", e)
+        except Exception:  # noqa: BLE001 - 배경 작업은 어댑터를 멈추지 않는다
+            log.exception("늦은 답 확인 오류")
+        finally:
+            if self._followup_task is asyncio.current_task():
+                self._followup_task = None
+
+    async def _post_followup(self, thread_id: str, raw: str, structured: Structured) -> None:
+        url = self._followup_url()
+        if not url:
+            return
+        files = [f.id for f in structured.files or []]
+        text = raw
+        if structured.links:
+            text += "\n" + "\n".join(link.url for link in structured.links if link.url not in raw)
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(
+                url, json={"bot": self.name, "thread_id": thread_id, "text": text.strip(), "files": files},
+                headers={"X-Hub-Token": self.token},
+            )
+        if r.status_code >= 300:
+            log.warning("늦은 답을 방에 넣지 못함: HTTP %s %s", r.status_code, r.text[:200])
+        else:
+            log.info("늦은 답을 방에 넣음(파일 %d개)", len(files))
 
     def reply_quiet_s(self) -> float:
         """응답이 끝났다고 보는 침묵 시간. 끝을 알리는 신호가 있는 경로는 짧게 줄일 수 있다."""
@@ -672,8 +791,17 @@ class BotAdapter(ABC):
             self._note_failure(e)
         except Exception as e:  # noqa: BLE001 - 어떤 장애든 backend_down
             log.warning("probe 실패: %s", e)
-            self._note_failure(BackendDown(str(e)))
+            detail = str(e) or type(e).__name__
+            same = re.sub(r"\d+", "#", detail) == re.sub(r"\d+", "#", self._down_detail or "")  # "40초 전" 같은 숫자는 무시
+            if not self._backend_down or not same:
+                # 상태 확인 실패도 로그 화면에 이유와 함께 남긴다(같은 이유가 이어지면 한 번만)
+                self.logs.append(
+                    {"at": utcnow_iso(), "text": "(상태 확인)", "ok": False, "error": "backend_down", "detail": detail[:300]}
+                )
+            self._down_detail = detail
+            self._note_failure(BackendDown(detail))
         else:
+            self._down_detail = None
             self._login_required = self._backend_down = False
             self.last_ok_at = utcnow_iso()
         return await self.health()

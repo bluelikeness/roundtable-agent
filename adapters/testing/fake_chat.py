@@ -15,6 +15,7 @@ text 지시어로 결과를 고정한다.
   [chat:buttons]  버튼 두 개("예약", "다른 곳")가 달린 응답
   [chat:confirm]  결제 확인 버튼("결제하기")이 달린 응답
   [chat:progress] 진행 메시지를 먼저 보내고 실제 응답
+  [chat:late]     FAKE_CHAT_LATE_S(기본 15초) 뒤에 답한다(ask 시간 초과 뒤의 늦은 답)
   [chat:file]     답에 그림 하나를 띄운다(첫 첨부가 있으면 mock-<이름>, 없으면 fake.png). 실제 앱처럼 저장하지 않는다.
                   그림을 누르면 크게 보기가 뜨고, 저장 버튼(PROFILES save_desc)을 눌러야 가짜 휴대폰 저장소로 간다
   그 밖           "echo: <본문>"
@@ -90,6 +91,7 @@ class FakeChatApp:
             (self.dir / "session").write_text("logged-in", encoding="utf-8")
             (self.dir / ".initialized").write_text("1", encoding="utf-8")
         self.latency = latency if latency is not None else float(os.environ.get("FAKE_CHAT_LATENCY", "1.0"))
+        self.late_s = float(os.environ.get("FAKE_CHAT_LATE_S", "15"))
         self.messages: list[Msg] = [Msg("bot", "안녕하세요! 무엇을 도와드릴까요?")]
         self.foreground = False
         self.input = ""
@@ -210,7 +212,7 @@ class FakeChatApp:
             reply.append(Msg("bot", "", media=media))
         if "progress" in directives:
             reply.insert(0, Msg("bot", "찾아볼게요…"))
-        self._later(reply)
+        self._later(reply, first_delay=self.late_s if "late" in directives else None)
 
     def _tap_mic(self) -> None:
         self.voice_entered += 1
@@ -231,7 +233,7 @@ class FakeChatApp:
     def _tap_button(self, label: str) -> None:
         self._later([Msg("bot", "결제가 완료되었습니다." if label == "결제하기" else f"'{label}' 선택하셨습니다.")])
 
-    def _later(self, replies: list[Msg]) -> None:
+    def _later(self, replies: list[Msg], first_delay: float | None = None) -> None:
         self.typing += 1
         prog = self.p["progress_channel"]
 
@@ -240,7 +242,8 @@ class FakeChatApp:
                 if prog:
                     self._emit(prog, "progress", True)
                 for i, m in enumerate(replies):
-                    await asyncio.sleep(self.latency if i == 0 else self.latency / 3)
+                    first = self.latency if first_delay is None else first_delay
+                    await asyncio.sleep(first if i == 0 else self.latency / 3)
                     self.messages.append(m)
                     if self.p["per_message_notif"]:
                         self._emit(self.p["channel"], f"m{len(self.messages)}", True)

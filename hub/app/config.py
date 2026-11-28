@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # 바깥(피클 등 다른 AI 비서)이 방에 의견을 넣는 입구 POST /api/inbox 의 Bearer 토큰.
     # 비어 있으면 입구를 닫는다(404). 32자 이상 무작위 값
     inbox_token: str = ""
+    # 안내문(봇별 토큰 등록 문구)에 넣을 원탁 주소(https://도메인). 비면 요청이 들어온 주소를 쓴다
+    public_url: str = ""
     # 입구 남용 방지: 분당 받는 건수와 글 길이 상한
     inbox_per_minute: int = 10
     inbox_max_chars: int = 4000

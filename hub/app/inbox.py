@@ -1,8 +1,10 @@
 """바깥 입구: 다른 AI 비서(피클 등)가 아무 때나 허브의 방에 의견을 넣는다.
 
-POST /api/inbox  Authorization: Bearer <HUB_INBOX_TOKEN>
+POST /api/inbox  Authorization: Bearer <토큰>
   {"room": "방 이름", "text": "의견", "from": "피클"}
 받은 글은 그 방의 사용자 메시지로 넣고(앞에 "(피클에서 보낸 의견)"), 오케스트레이터가 평소처럼 실행된다.
+토큰(2026-11-28): 봇×기기마다 따로 발급한 토큰(app/inbox_tokens.py, 웹 화면에서 발급·폐기)이면 보낸이 이름은
+그 토큰의 이름으로 고정한다(from 무시). 옛 공용 토큰 HUB_INBOX_TOKEN 은 아직 받고, 그때만 from 을 쓴다.
 WebSocket 이벤트는 기존 message.ack 이후 흐름 그대로라 05 6장 계약을 바꾸지 않는다.
 방은 보관하지 않은 세션의 제목으로 찾는다: 대소문자·공백 무시 일치 → 없으면 유일한 부분 일치.
 못 찾으면 404 와 함께 방 이름 목록을 돌려줘 부른 쪽이 사용자에게 되물을 수 있게 한다.
@@ -15,7 +17,6 @@ GET 은 이 입구로 들어온 실행만 보여 준다(다른 방 대화를 토
 """
 
 import asyncio
-import hmac
 import re
 import time
 import uuid
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_sessionmaker
+from app.inbox_tokens import inbox_open, sender_for
 from app.models import ChatSession, Message, MessageRole, Run, RunStatus
 from app.runs import SendError
 
@@ -51,16 +53,17 @@ def _norm(s: str | None) -> str:
     return re.sub(r"\s+", "", (s or "")).lower()
 
 
-def _check_token(request: Request, settings: Settings) -> None:
-    if not settings.inbox_token:
+async def _check_token(request: Request, settings: Settings, db: AsyncSession) -> str | None:
+    """통과하면 고정 보낸이 이름(봇별 토큰) 또는 None(옛 공용 토큰: 본문의 from). 아니면 401/404."""
+    if not await inbox_open(db, settings):
         # 입구를 켜지 않았으면 있는지도 알리지 않는다
         raise HTTPException(404, "not_found")
     auth = request.headers.get("authorization", "")
     given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    if not given or not hmac.compare_digest(
-        given.encode(), settings.inbox_token.encode()
-    ):
+    ok, sender = await sender_for(db, given, settings) if given else (False, None)
+    if not ok:
         raise HTTPException(401, "unauthorized")
+    return sender
 
 
 def _rate_ok(limit: int) -> bool:
@@ -170,7 +173,7 @@ async def inbox(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    _check_token(request, settings)
+    fixed = await _check_token(request, settings, db)
     text = body.text.strip()
     if not text:
         raise HTTPException(422, "empty_text")
@@ -183,7 +186,7 @@ async def inbox(
         return JSONResponse(
             {"detail": "room_not_found", "rooms": names}, status_code=404
         )
-    sender = body.sender.strip() or "외부"
+    sender = fixed or body.sender.strip() or "외부"
     manager = request.app.state.run_manager
     try:
         ack = await manager.send(session.id, f"({sender}에서 보낸 의견) {text}", None)
@@ -208,9 +211,10 @@ async def inbox(
 async def inbox_result(
     run_id: uuid.UUID,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    _check_token(request, settings)
+    await _check_token(request, settings, db)
     res = await _result(run_id)
     if res is None:
         raise HTTPException(404, "run_not_found")

@@ -537,6 +537,19 @@ class AndroidAdapter(BotAdapter):
                 answers.append(e)
         return answers
 
+    async def _followup_wait(self, seconds: float) -> None:
+        """늦은 답: 휴대폰은 다음 확인 시각까지 답 알림을 기다리다 오면 일찍 깬다. 그다음 바로 화면을 읽는다."""
+        if not self.phone_mode:
+            await asyncio.sleep(seconds)
+        else:
+            end = time.monotonic() + seconds
+            while (left := end - time.monotonic()) > 0:
+                if self._absorb(*await self.device.wait_events(self.android.package, self._notif_cursor, min(left, 25.0))):
+                    log.info("늦은 답: 답 알림 → 화면 읽기")
+                    break
+        self._signaled = True
+        self._verifying = False
+
     async def progress_active(self) -> bool:
         """휴대폰: "작업 중" 알림이 떠 있는지(뮤즈). 이벤트를 기다리지 않고 바로 확인한다."""
         if not self.phone_mode or not self.android.progress_channels:
@@ -604,7 +617,8 @@ class AndroidAdapter(BotAdapter):
             return
         if self.phone_mode:
             # 휴대폰은 재부팅하지 않는다. 연결이 돌아오거나 사람이 잠금을 풀 때까지 사용할 수 없음
-            raise BackendDown("휴대폰이 연결돼 있지 않거나 화면이 꺼졌거나 잠겨 있음")
+            why = getattr(self.device, "unavailable_reason", None)
+            raise BackendDown(why or "휴대폰이 연결돼 있지 않거나 화면이 꺼졌거나 잠겨 있음")
         self.start_recovery()
         raise BackendDown("에뮬레이터 응답 없음(boot_completed 아님)")
 

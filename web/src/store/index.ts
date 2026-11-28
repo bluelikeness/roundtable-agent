@@ -18,7 +18,7 @@ export interface Notice {
 }
 
 /** 봇 패널에서 여는 시트 (docs/05-ui.md 4장) */
-export type Sheet = { kind: "login"; bot: string } | { kind: "logs"; bot: string };
+export type Sheet = { kind: "login"; bot: string } | { kind: "logs"; bot: string } | { kind: "inbox" };
 
 export interface UiState {
   /** 모바일: 세션 목록 드로어 */

@@ -16,6 +16,10 @@
   GET  /devices                 붙은 적 있는 휴대폰 목록과 기본 휴대폰(허브 봇 상태 패널 "사용할 폰")
   PUT  /prefer                  {device} 기본 휴대폰을 바꾼다. "" 면 먼저 붙은 폰
 
+잠깐 끊김(2026-11-28): 휴대폰은 화면이 꺼져 잠들거나 통신망이 바뀌면 몇 초 끊겼다 다시 붙는다. 명령·화면 임대에
+붙어 있는 폰이 없으면, 방금 끊긴 폰이 다시 붙기를 RECONNECT_GRACE_S(기본 20초) 동안 기다린 뒤에야 503 을 준다.
+휴대폰마다 끊긴 이유·시각·최근 1시간 횟수를 기억해 503 문구와 /state·/devices 에 싣는다.
+
 여러 휴대폰(2026-11-25): 휴대폰마다 연결·화면 임대·알림이 따로다. 휴대폰 이름은 "모델 · 기기 ID 앞 6자"
 (예: "samsung SM-X910 · 3f9a1c")라 같은 모델 두 대도 가른다(기기 ID 를 안 보내는 옛 워커는 모델 이름만).
 device 는 휴대폰 이름의 일부(예: "SM-X910", "3f9a1c") 또는 기기 ID 전체. 어댑터는 PHONE_DEVICE 로 자기 폰을 정한다. device 가 없으면 기본 휴대폰(우선 폰이 붙어 있으면 그 폰,
@@ -63,6 +67,9 @@ from adapters.phone.protocol import COMMANDS, DEAD_AFTER_S, SCREEN_COMMANDS
 
 log = logging.getLogger("adapters.phone.gateway")
 
+# 끊긴 지 이만큼 안 된 폰만 다시 붙기를 기다린다(오래 꺼진 폰을 매번 기다리지 않게)
+RECENT_DROP_S = 10 * 60
+
 DEFAULT_WATCH = "com.vooy.mobile,com.pickle.client,com.facebook.aura"
 
 
@@ -87,6 +94,7 @@ class PhoneLink:
     pending: dict[int, asyncio.Future] = field(default_factory=dict)
     next_id: int = 1
     closed: bool = False
+    close_reason: str | None = None  # 연결이 닫힌 이유(하트비트 없음 등). 끊김 기록에 쓴다
 
     @property
     def label(self) -> str:
@@ -254,6 +262,40 @@ class Phone:
     connected_at: float = 0.0
     woke_by_us: bool = False
     off_task: asyncio.Task | None = None
+    # 끊김 기록: 마지막 이유·시각(epoch)·최근 끊김 시각들, 휴대폰이 다시 붙으며 알린 자기 쪽 이유
+    drop_reason: str | None = None
+    drop_at: float = 0.0
+    phone_said: str | None = None
+    drops: deque = field(default_factory=lambda: deque(maxlen=200))
+
+    def note_drop(self, reason: str) -> None:
+        self.drop_reason = reason
+        self.drop_at = time.time()
+        self.drops.append(self.drop_at)
+
+    def drops_1h(self) -> int:
+        cut = time.time() - 3600
+        return sum(1 for t in self.drops if t >= cut)
+
+    def drop_info(self) -> dict[str, Any] | None:
+        if not self.drop_at:
+            return None
+        return {
+            "reason": self.drop_reason,
+            "ago_s": int(time.time() - self.drop_at),
+            "drops_1h": self.drops_1h(),
+            "phone_said": self.phone_said,
+        }
+
+    def drop_text(self) -> str:
+        """끊김 기록을 사람이 읽는 한 줄로."""
+        info = self.drop_info()
+        if info is None:
+            return ""
+        out = f"{info['reason']} · {info['ago_s']}초 전 · 최근 1시간 {info['drops_1h']}번"
+        if self.phone_said:
+            out += f" · 휴대폰이 알린 이유: {self.phone_said[:120]}"
+        return out
 
     @property
     def online(self) -> bool:
@@ -295,6 +337,8 @@ class Gateway:
         self._reaper: asyncio.Task | None = None
         # 화면 다시 끄기: wake 로 우리가 켠 화면만, 그 폰의 화면 임대가 모두 끝나고 이만큼 지나면 끈다(0 이면 끄지 않음)
         self.screen_off_after_s = screen_off_after_s
+        # 붙어 있던 폰이 잠깐 끊겼을 때 명령·임대가 다시 붙기를 기다리는 시간(0 이면 바로 503)
+        self.reconnect_grace_s = float(os.environ.get("PHONE_RECONNECT_GRACE_S", "20"))
         # 우선(기본) 휴대폰·붙은 적 있는 휴대폰. state_dir 이 있으면 파일에 남겨 재시작 뒤에도 쓴다.
         # 화면에서 고른 적이 없으면(None) PHONE_PREFER_DEVICE 를 쓴다
         self._state_file = Path(state_dir) / "phones.json" if state_dir else None
@@ -319,6 +363,50 @@ class Gateway:
             if hit is not None:
                 return hit
         return phones[0] if phones else None
+
+    def _known_phone(self, device: str | None) -> Phone | None:
+        """붙어 있지 않은 폰까지 포함해 device(없으면 우선 폰)에 맞는 휴대폰. 끊김 기록을 찾는 데 쓴다."""
+        query = device or self.prefer
+        phones = sorted(self.phones.values(), key=lambda p: -p.drop_at)
+        if query:
+            return next((p for p in phones if p.matches(query)), None)
+        return phones[0] if phones else None
+
+    async def _wait_phone(self, device: str | None, phone: Phone | None = None) -> Phone | None:
+        """붙어 있는 폰. 없으면 방금 끊긴 폰이 다시 붙기를 reconnect_grace_s 동안 기다린다.
+
+        phone 을 주면(화면 임대가 묶인 폰) 그 폰만 기다린다. 붙은 적 없거나 오래전에 끊긴 폰은 기다리지 않는다."""
+
+        def ready() -> Phone | None:
+            if phone is not None:
+                return phone if phone.online else None
+            return self.resolve(device)
+
+        got = ready()
+        if got is not None:
+            return got
+        target = phone or self._known_phone(device)
+        grace = self.reconnect_grace_s
+        if grace <= 0 or target is None or not target.drop_at or time.time() - target.drop_at > RECENT_DROP_S:
+            return None
+        loop = asyncio.get_running_loop()
+        end = loop.time() + grace
+        while loop.time() < end:
+            await asyncio.sleep(0.5)
+            got = ready()
+            if got is not None:
+                log.info("휴대폰 %s 다시 붙음: 기다린 요청을 이어 감", got.name)
+                return got
+        return None
+
+    def _not_connected_msg(self, device: str | None, phone: Phone | None = None) -> str:
+        base = _not_connected(device or (phone.name if phone else None))
+        target = phone or self._known_phone(device)
+        why = target.drop_text() if target is not None else ""
+        if not why:
+            return base
+        waited = f" · {self.reconnect_grace_s:.0f}초 기다렸지만 다시 붙지 않음" if self.reconnect_grace_s > 0 else ""
+        return f"{base}: {why}{waited}"
 
     def _by_lease(self, lease_id: str | None) -> Phone | None:
         if not lease_id:
@@ -364,6 +452,9 @@ class Gateway:
             device_id=str(hello["device_id"])[:64] if hello.get("device_id") else None,
         )
         self._remember(link)
+        if "cpu_awake" in hello:
+            # 워커가 CPU 를 깨워 두는지(없으면 옛 워커: 화면이 꺼지면 하트비트가 잠들 수 있다)
+            self.known[link.label]["cpu_awake"] = bool(hello["cpu_awake"])
         phone = self.phones.setdefault(link.label, Phone(link.label))
         old = phone.link
         phone.link = link
@@ -383,6 +474,7 @@ class Gateway:
             link.version,
             f" · 함께 붙은 폰: {', '.join(others)}" if others else "",
         )
+        phone.phone_said = str(hello["last_error"])[:300] if hello.get("last_error") else None
         if hello.get("last_error"):
             log.warning("휴대폰이 알린 직전 끊김 이유: %s", str(hello["last_error"])[:300])
         if hello.get("crash"):
@@ -406,13 +498,18 @@ class Gateway:
                     await self.events.add(str(msg.get("event")), dict(msg.get("data") or {}), link.label)
                 elif kind == "ping":
                     await ws.send_text('{"type":"pong"}')
-        except (WebSocketDisconnect, ValueError, RuntimeError):
-            pass
+        except WebSocketDisconnect as e:
+            if link.close_reason is None:
+                link.close_reason = f"휴대폰 쪽에서 연결이 닫힘(코드 {e.code})"
+        except (ValueError, RuntimeError) as e:
+            if link.close_reason is None:
+                link.close_reason = f"연결 오류: {type(e).__name__}"
         finally:
             link.fail_all("휴대폰 연결 끊김")
             if phone.link is link:
                 phone.link = None
-                log.warning("휴대폰 연결 끊김: %s", link.label)
+                phone.note_drop(link.close_reason or "연결이 닫힘")
+                log.warning("휴대폰 연결 끊김: %s (%s, 최근 1시간 %d번)", link.label, phone.drop_reason, phone.drops_1h())
                 await self.events.add("state.changed", {"connected": False, "device": link.label}, link.label)
 
     async def _watch(self, link: PhoneLink) -> None:
@@ -429,6 +526,7 @@ class Gateway:
                 link = phone.link
                 if link is not None and not link.closed and time.monotonic() - link.last_seen > DEAD_AFTER_S:
                     log.warning("휴대폰 %s 하트비트 없음 %ss → 연결 정리", link.label, DEAD_AFTER_S)
+                    link.close_reason = f"하트비트 없음 {DEAD_AFTER_S}초(화면이 꺼져 휴대폰이 잠들었을 수 있음)"
                     link.fail_all("하트비트 없음")
                     try:
                         await link.ws.close(code=4408)
@@ -483,7 +581,10 @@ class Gateway:
         online = {p.name for p in self.online()}
         prefer = self.prefer
         rows = [
-            {"device": name, **info, "connected": name in online, "preferred": bool(prefer) and prefer in name}
+            {
+                "device": name, **info, "connected": name in online, "preferred": bool(prefer) and prefer in name,
+                "last_drop": self.phones[name].drop_info() if name in self.phones else None,
+            }
             for name, info in sorted(self.known.items(), key=lambda kv: -int(kv[1].get("last_seen_at") or 0))
         ]
         return JSONResponse({"prefer": prefer, "current": default.name if default else None, "devices": rows})
@@ -507,6 +608,7 @@ class Gateway:
 
     async def state(self, request: Request) -> JSONResponse:
         phone = self.resolve(request.query_params.get("device") or None)
+        known = phone or self._known_phone(request.query_params.get("device") or None)
         link = phone.link if phone is not None else None
         cur = phone.leases.current if phone is not None else None
         holder = cur.holder if cur is not None and phone.leases.valid(cur.id) else None
@@ -522,6 +624,7 @@ class Gateway:
                 "lease_holder": holder,
                 "event_seq": self.events.seq,
                 "phones": [p.name for p in self.online()],
+                "last_drop": known.drop_info() if known is not None else None,
             }
         )
 
@@ -537,11 +640,13 @@ class Gateway:
             if phone is None:
                 return JSONResponse({"error": "화면 임대가 없거나 만료됨"}, status_code=409)
             phone.leases.renew(lease, float(body.get("ttl_s") or 30))
-        if phone is None:
-            phone = self.resolve(body.get("device") or None)
+        leased = phone
+        phone = await self._wait_phone(body.get("device") or None, leased)
+        if leased is not None and phone is not None and lease:
+            phone.leases.renew(lease, float(body.get("ttl_s") or 30))  # 다시 붙기를 기다린 만큼 임대를 늘린다
         link = phone.link if phone is not None else None
         if link is None or link.closed:
-            return JSONResponse({"error": _not_connected(body.get("device"))}, status_code=503)
+            return JSONResponse({"error": self._not_connected_msg(body.get("device"), leased)}, status_code=503)
         try:
             result = await link.call(cmd, dict(body.get("args") or {}), float(body.get("timeout_s") or 15))
         except PhoneGone as e:
@@ -559,9 +664,9 @@ class Gateway:
     async def lease_acquire(self, request: Request) -> JSONResponse:
         body = await request.json()
         device = body.get("device") or None
-        phone = self.resolve(device)
+        phone = await self._wait_phone(device)
         if phone is None:
-            return JSONResponse({"error": _not_connected(device)}, status_code=503)
+            return JSONResponse({"error": self._not_connected_msg(device)}, status_code=503)
         holder = str(body.get("holder") or "?")
         got = await phone.leases.acquire(
             holder, float(body.get("wait_s") or 0), float(body.get("ttl_s") or 30), str(body.get("priority") or "send")
