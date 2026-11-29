@@ -42,9 +42,8 @@ class Settings(BaseSettings):
     # 잠긴 폰으로 바꾼 직후 확인이 실패하면 다음 5분 주기 확인까지 Claude 도구에서 빠지던 문제
     phone_switch_recheck_s: float = 180
     phone_switch_recheck_every_s: float = 10
-    # 바깥(피클 등 다른 AI 비서)이 방에 의견을 넣는 입구 POST /api/inbox 의 Bearer 토큰.
-    # 비어 있으면 입구를 닫는다(404). 32자 이상 무작위 값
-    inbox_token: str = ""
+    # 바깥 입구 POST /api/inbox 의 토큰은 웹 화면에서 봇×기기마다 발급한다(app/inbox_tokens.py).
+    # 옛 공용 토큰 HUB_INBOX_TOKEN 은 없앴다(2026-11-30)
     # 안내문(봇별 토큰 등록 문구)에 넣을 원탁 주소(https://도메인). 비면 요청이 들어온 주소를 쓴다
     public_url: str = ""
     # 입구 남용 방지: 분당 받는 건수와 글 길이 상한

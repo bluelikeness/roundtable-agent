@@ -5,7 +5,8 @@
 **Seat your AI assistants at a round table — and let Claude chair the meeting.**
 
 Ask Pickle, Muse, Vooy and Cue at once, let them argue and build on each other,<br/>
-and get one clean summary from Claude. The assistants are the apps already on your phone.
+and get one clean summary from Claude. The assistants are the apps already on your phone.<br/>
+<b>Everything in a room happens in real time.</b> The moment an assistant answers, or an outside assistant speaks up, it's on your screen.
 
 English · [한국어](README.ko.md)
 
@@ -50,6 +51,16 @@ Up to 5 files per message, 100 MB each, kept on the server for 30 days. The phon
 that type): the worker puts files into the assistant app with Android's Share, and brings back images in the answer by pressing the app's own save button, plus photos, videos,
 audio and downloaded files the app saved on the phone (allow "photos and videos" in the worker
 app; on Android 11+ also turn on "all files access" to bring back downloaded documents). Cue accepts any file type too (attached in the agent chat named by `CUE_CHAT_ROOM` in `.env`). Vooy doesn't take files yet, because its app does not accept the share sheet.
+
+### ⚡ It runs in real time
+
+The roundtable doesn't wait to collect every answer and show them at once — it draws things **as they happen** (WebSocket).
+
+- **Answers land as they arrive**: each assistant's bubble appears as "answering…" with a running timer the moment it's called, and turns into the original answer in place. A slow assistant never holds back a fast one.
+- **Claude's thinking, live**: who it calls and why it hands off show up as short grey notes while the run is going.
+- **Anyone can chime in, any time**: an opinion an outside assistant sends from your phone, or a **late answer** that finished minutes later, drops straight into the open room and Claude picks it up from there.
+- **Live assistant status**: the bot panel's answering / needs-check / re-login badges update the moment they change.
+- **Nothing is missed**: every event is written to the database before it's sent. Refresh or reconnect and you pick up right where you left off.
 
 Anything that costs money — payments, booking confirmations — is **always asked first.** The summary ends with
 "Shall I proceed?" and a [Proceed] button; nothing is confirmed until you press it.
@@ -202,7 +213,7 @@ In the bot panel, open **Inbox → Manage**, pick the assistant and the device (
 - The registration text with the token is shown once. **Send DM** makes the hub send it straight to that assistant's app (and shows its reply); for an outside assistant, **Copy** it and paste it there.
 - The assistant can send file URLs along with the text (`files: [{"url": "https://…"}]`); the hub fetches them as attachments. If assistants in the run made files, the answer lists them with URLs to fetch using the same token.
 - **Revoke** a token from the list if in doubt; only that assistant is cut off.
-- The old shared `.env` `HUB_INBOX_TOKEN` still works (and only then is `from` used). Remove it once every assistant has its own token.
+- With no issued token the inbox is closed (404). The old shared `.env` `HUB_INBOX_TOKEN` is gone; delete it from `.env` if it is still there.
 
 > Response codes, polling and a script example: [external agent guide](docs/agent-inbox-guide.md) (Korean).
 

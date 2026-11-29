@@ -12,17 +12,19 @@ from app import inbox_files
 from app.config import get_settings
 from app.main import app
 from app.models import ChatSession, HubFile, Message, MessageRole, Run, RunStatus
+from tests.test_inbox import add_token
 from tests.test_ws import fake_runner  # noqa: F401  러너 대역 픽스처를 그대로 쓴다
 
-TOKEN = "inbox-files-test-token-0123456789abcdef"
+TOKEN = "rt_inbox-files-test-token-0123456789abcdef"
 H = {"Authorization": f"Bearer {TOKEN}"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 
 
 @pytest.fixture
-def settings(tmp_path):
+async def settings(tmp_path):
+    await add_token(TOKEN)
     s = get_settings().model_copy(
-        update={"inbox_token": TOKEN, "inbox_wait_s": 5, "files_dir": str(tmp_path / "files"), "file_max_mb": 1}
+        update={"inbox_wait_s": 5, "files_dir": str(tmp_path / "files"), "file_max_mb": 1}
     )
     app.dependency_overrides[get_settings] = lambda: s
     inbox_mod._recent.clear()
@@ -58,7 +60,7 @@ async def test_url_file_is_fetched_and_attached(client, db, settings, web, fake_
     await db.commit()
     r = await client.post(
         "/api/inbox",
-        json={"room": "은행나무", "text": "이 사진 봐 줘", "from": "피클", "files": [{"url": "https://cdn.example.com/go"}]},
+        json={"room": "은행나무", "text": "이 사진 봐 줘", "files": [{"url": "https://cdn.example.com/go"}]},
         headers=H,
     )
     assert r.status_code == 200, r.text

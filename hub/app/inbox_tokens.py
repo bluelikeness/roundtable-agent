@@ -1,12 +1,13 @@
 """바깥 입구 토큰: 봇×기기마다 따로 발급·폐기하고, 안내문을 그 봇에게 DM 으로 보낸다(docs/agent-inbox-guide.md).
 
-  GET    /api/inbox/tokens                 목록(토큰 원문 없음) + 옛 공용 토큰(HUB_INBOX_TOKEN)이 켜져 있는지
+  GET    /api/inbox/tokens                 목록(토큰 원문 없음)
   POST   /api/inbox/tokens                 {name, bot?, device?} → {item, token, guide}. 토큰 원문은 이때 한 번만 준다
   DELETE /api/inbox/tokens/{id}            폐기
   POST   /api/inbox/tokens/{id}/dm         {token} → 그 봇의 앱에 안내문을 보낸다(어댑터 관리 API /dm). 봇의 답을 돌려준다
 
 토큰은 SHA-256 으로만 둔다. DM 은 발급 직후 화면에 있는 토큰 원문을 다시 받아(해시가 맞는지 보고) 안내문을 만든다.
 바깥 입구로 들어온 글의 보낸이 이름은 토큰의 name 으로 고정한다(본문의 from 은 무시: 다른 봇인 척할 수 없다).
+옛 공용 토큰(.env HUB_INBOX_TOKEN)은 2026-11-30 에 없앴다. 입구는 이 토큰들로만 열린다.
 """
 
 import hashlib
@@ -37,26 +38,22 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def sender_for(db: AsyncSession, given: str, settings: Settings) -> tuple[bool, str | None]:
-    """Bearer 값 → (통과, 고정 보낸이 이름). 옛 공용 토큰이면 (True, None): 본문의 from 을 쓴다."""
-    if settings.inbox_token and hmac.compare_digest(given.encode(), settings.inbox_token.encode()):
-        return True, None
+async def sender_for(db: AsyncSession, given: str) -> str | None:
+    """Bearer 값 → 그 토큰의 이름(보낸이로 고정). 맞는 토큰이 없으면 None."""
     row = (
         await db.execute(
             select(InboxToken).where(InboxToken.token_hash == hash_token(given), InboxToken.revoked_at.is_(None))
         )
     ).scalar_one_or_none()
     if row is None:
-        return False, None
+        return None
     row.last_used_at = datetime.now(UTC)
     await db.commit()
-    return True, row.name
+    return row.name
 
 
-async def inbox_open(db: AsyncSession, settings: Settings) -> bool:
-    """입구가 켜져 있는지: 옛 공용 토큰이 있거나, 폐기되지 않은 토큰이 하나라도 있다."""
-    if settings.inbox_token:
-        return True
+async def inbox_open(db: AsyncSession) -> bool:
+    """입구가 켜져 있는지: 폐기되지 않은 토큰이 하나라도 있다."""
     hit = await db.execute(select(InboxToken.id).where(InboxToken.revoked_at.is_(None)).limit(1))
     return hit.first() is not None
 
@@ -120,7 +117,6 @@ class TokenOut(BaseModel):
 
 class TokenList(BaseModel):
     items: list[TokenOut]
-    legacy_on: bool  # 옛 공용 토큰(HUB_INBOX_TOKEN)이 아직 켜져 있음
 
 
 class TokenIssued(BaseModel):
@@ -157,9 +153,9 @@ def _monitor(request: Request) -> BotMonitor:
 
 
 @router.get("", response_model=TokenList)
-async def list_tokens(db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)) -> TokenList:
+async def list_tokens(db: AsyncSession = Depends(get_db)) -> TokenList:
     rows = (await db.execute(select(InboxToken).order_by(InboxToken.created_at.desc()))).scalars().all()
-    return TokenList(items=[_out(r) for r in rows], legacy_on=bool(settings.inbox_token))
+    return TokenList(items=[_out(r) for r in rows])
 
 
 @router.post("", response_model=TokenIssued, status_code=status.HTTP_201_CREATED)

@@ -26,8 +26,7 @@ export function InboxSection() {
         </button>
       </div>
       <div className="hint">
-        {list ? `봇별 토큰 ${active}개` : "확인 중"}
-        {list?.legacy_on ? " · 옛 공용 토큰 켜짐" : ""}
+        {list ? (active ? `봇별 토큰 ${active}개` : "닫힘 (토큰 없음)") : "확인 중"}
       </div>
     </section>
   );
@@ -52,7 +51,7 @@ export function InboxTokensBody() {
   const load = useCallback(async () => {
     try {
       const r = await api.inboxTokens();
-      setList(Array.isArray(r?.items) ? r : { items: [], legacy_on: false });
+      setList(Array.isArray(r?.items) ? r : { items: [] });
     } catch (e) {
       notify(errorText(e), "warn");
     }
@@ -145,12 +144,6 @@ export function InboxTokensBody() {
         다른 AI 비서가 원탁 방에 의견을 넣는 입구입니다. 봇×기기마다 토큰을 따로 주고, 보낸이 이름은 토큰 이름으로
         고정됩니다. 토큰 원문은 발급할 때 한 번만 보입니다.
       </p>
-      {list?.legacy_on && (
-        <p className="hint warn">
-          옛 공용 토큰(<code>HUB_INBOX_TOKEN</code>)이 아직 켜져 있습니다. 모든 봇에 새 토큰을 보낸 뒤 <code>.env</code>
-          에서 지우고 hub-api 를 다시 띄우세요.
-        </p>
-      )}
 
       <h3 className="inbox-h">새 토큰</h3>
       <div className="inbox-form">

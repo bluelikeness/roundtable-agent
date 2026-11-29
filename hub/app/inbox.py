@@ -1,10 +1,10 @@
 """바깥 입구: 다른 AI 비서(피클 등)가 아무 때나 허브의 방에 의견을 넣는다.
 
 POST /api/inbox  Authorization: Bearer <토큰>
-  {"room": "방 이름", "text": "의견", "from": "피클"}
+  {"room": "방 이름", "text": "의견", "files": [{"url": "https://…"}]}
 받은 글은 그 방의 사용자 메시지로 넣고(앞에 "(피클에서 보낸 의견)"), 오케스트레이터가 평소처럼 실행된다.
-토큰(2026-11-28): 봇×기기마다 따로 발급한 토큰(app/inbox_tokens.py, 웹 화면에서 발급·폐기)이면 보낸이 이름은
-그 토큰의 이름으로 고정한다(from 무시). 옛 공용 토큰 HUB_INBOX_TOKEN 은 아직 받고, 그때만 from 을 쓴다.
+토큰: 봇×기기마다 따로 발급한 토큰(app/inbox_tokens.py, 웹 화면에서 발급·폐기)만 받는다. 보낸이 이름은
+그 토큰의 이름으로 고정한다(본문에 from 이 있어도 무시). 옛 공용 토큰 HUB_INBOX_TOKEN 은 2026-11-30 에 없앴다.
 WebSocket 이벤트는 기존 message.ack 이후 흐름 그대로라 05 6장 계약을 바꾸지 않는다.
 방은 보관하지 않은 세션의 제목으로 찾는다: 대소문자·공백 무시 일치 → 없으면 유일한 부분 일치.
 못 찾으면 404 와 함께 방 이름 목록을 돌려줘 부른 쪽이 사용자에게 되물을 수 있게 한다.
@@ -48,7 +48,6 @@ _FINISHED = {RunStatus.done, RunStatus.failed, RunStatus.timeout}
 class InboxIn(BaseModel):
     room: str = Field(min_length=1, max_length=200)
     text: str = ""
-    sender: str = Field(default="외부", alias="from", max_length=40)
     # 보낼 파일: 파일 주소(URL). 허브가 내려받아 그 메시지의 첨부로 넣는다(inbox_files.py)
     files: list[FileIn] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
@@ -57,15 +56,15 @@ def _norm(s: str | None) -> str:
     return re.sub(r"\s+", "", (s or "")).lower()
 
 
-async def _check_token(request: Request, settings: Settings, db: AsyncSession) -> str | None:
-    """통과하면 고정 보낸이 이름(봇별 토큰) 또는 None(옛 공용 토큰: 본문의 from). 아니면 401/404."""
-    if not await inbox_open(db, settings):
+async def _check_token(request: Request, db: AsyncSession) -> str:
+    """통과하면 그 토큰의 이름(보낸이로 고정). 아니면 401/404."""
+    if not await inbox_open(db):
         # 입구를 켜지 않았으면 있는지도 알리지 않는다
         raise HTTPException(404, "not_found")
     auth = request.headers.get("authorization", "")
     given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    ok, sender = await sender_for(db, given, settings) if given else (False, None)
-    if not ok:
+    sender = await sender_for(db, given) if given else None
+    if sender is None:
         raise HTTPException(401, "unauthorized")
     return sender
 
@@ -181,7 +180,7 @@ async def inbox(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    fixed = await _check_token(request, settings, db)
+    sender = await _check_token(request, db)
     text = body.text.strip()
     if not text and not body.files:
         raise HTTPException(422, "empty_text")
@@ -194,7 +193,6 @@ async def inbox(
         return JSONResponse(
             {"detail": "room_not_found", "rooms": names}, status_code=404
         )
-    sender = fixed or body.sender.strip() or "외부"
     try:
         file_ids = await fetch_all(db, settings, body.files, sender)
     except FetchError as e:
@@ -228,7 +226,7 @@ async def inbox_file(
     settings: Settings = Depends(get_settings),
 ) -> FileResponse:
     """답에 실린 파일 받기. 입구로 들어온 실행이고, 그 실행의 답에 실린 파일만 준다."""
-    await _check_token(request, settings, db)
+    await _check_token(request, db)
     res = await _result(run_id)
     if res is None or file_id not in {f["id"] for f in res.get("files") or []}:
         raise HTTPException(404, "file_not_found")
@@ -245,7 +243,7 @@ async def inbox_result(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    await _check_token(request, settings, db)
+    await _check_token(request, db)
     res = await _result(run_id)
     if res is None:
         raise HTTPException(404, "run_not_found")
