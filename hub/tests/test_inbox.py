@@ -7,20 +7,29 @@ from sqlalchemy import select
 
 from app import inbox as inbox_mod
 from app.config import Settings, get_settings
+from app.db import get_sessionmaker
+from app.inbox_tokens import hash_token
 from app.main import app
-from app.models import ChatSession, Message, Run
+from app.models import ChatSession, InboxToken, Message, Run
 from tests.test_ws import fake_runner  # noqa: F401  러너 대역 픽스처를 그대로 쓴다
 
-TOKEN = "inbox-test-token-0123456789abcdefghij"
+TOKEN = "rt_inbox-test-token-0123456789abcdefghij"
+
+
+async def add_token(token: str = TOKEN, name: str = "피클") -> None:
+    """웹 화면에서 발급한 것과 같은 봇별 토큰을 DB 에 넣는다(입구가 열린다)."""
+    async with get_sessionmaker()() as s:
+        s.add(InboxToken(name=name, token_hash=hash_token(token), hint=token[:7]))
+        await s.commit()
 
 
 @pytest.fixture
-def inbox_on():
+async def inbox_on():
+    await add_token()
     base = get_settings()
     app.dependency_overrides[get_settings] = lambda: Settings(
         **{
             **base.model_dump(),
-            "inbox_token": TOKEN,
             "inbox_per_minute": 3,
             "inbox_wait_s": 5,
         }
@@ -67,7 +76,7 @@ async def test_posts_into_room_and_runs(client, db, inbox_on, fake_runner):  # n
     rooms = await _rooms(db, "주말 회의방", "여행 계획")
     r = await client.post(
         "/api/inbox",
-        json={"room": "주말회의방", "text": "토요일이 좋아요", "from": "피클"},
+        json={"room": "주말회의방", "text": "토요일이 좋아요", "from": "뮤즈"},
         headers=_h(),
     )
     assert r.status_code == 200, r.text
@@ -146,7 +155,7 @@ async def test_long_run_returns_result_url_then_get(client, db, inbox_on, fake_r
 
     fake_runner.start = start
     r = await client.post(
-        "/api/inbox", json={"room": "방", "text": "길게", "from": "피클"}, headers=_h()
+        "/api/inbox", json={"room": "방", "text": "길게"}, headers=_h()
     )
     assert r.status_code == 202, r.text
     body = r.json()

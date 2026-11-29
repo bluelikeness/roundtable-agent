@@ -104,8 +104,6 @@ export interface InboxTokenItem {
 
 export interface InboxTokenList {
   items: InboxTokenItem[];
-  /** 옛 공용 토큰(HUB_INBOX_TOKEN)이 아직 켜져 있음 */
-  legacy_on: boolean;
 }
 
 export interface InboxTokenIssued {
