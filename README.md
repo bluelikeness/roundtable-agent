@@ -42,12 +42,14 @@ Write in a **room** on the web page as you would to a person. Claude decides whi
 | "Hold a meeting and settle on one team-dinner venue" | Collects views, pits only the disagreements against each other, reaches a **decision** |
 | "Word-chain game, 5 rounds, everyone" | Runs the **game** and enforces the rules |
 | Attach a photo with 📎: "make a video from this and pass it on to another assistant" | Hands the file to an assistant and **relays** the file it makes to the next one (assistants that accept files only) |
-| On your phone, tell Pickle "send this to the roundtable room" | An outside assistant **posts into a room** and gets the answer back |
+| "Have Pickle make a video from this photo, then get Muse's review" (takes minutes) | Even past the 4-minute limit the adapter keeps watching the assistant app, posts the result into the room as a **late answer** when it's done, and carries on to the next assistant (Pickle, Muse; up to 30 min) |
+| Bot panel `⋯` → **Send DM**: "Pickle, show me yesterday's video again" | Sends to that one assistant without making a room and shows the answer (with files) in that window. The history, and answers that arrive after you close it, are kept. Claude stays out of it |
+| On your phone, tell Pickle "send this to the roundtable room" | An outside assistant **posts into a room** and gets the answer back. Tokens are issued and revoked per assistant × device in the web UI, and the setup text is sent to the assistant as a DM |
 
 Up to 5 files per message, 100 MB each, kept on the server for 30 days. The phone assistants (Pickle, Muse) accept any file type (refused if the assistant app's Share doesn't take
-that type): the worker puts files into the assistant app with Android's Share, and brings back photos, videos,
-audio and downloaded files the app saved on the phone with the answer (allow "photos and videos" in the worker
-app; on Android 11+ also turn on "all files access" to bring back downloaded documents). Vooy and Cue don't accept files yet.
+that type): the worker puts files into the assistant app with Android's Share, and brings back images in the answer by pressing the app's own save button, plus photos, videos,
+audio and downloaded files the app saved on the phone (allow "photos and videos" in the worker
+app; on Android 11+ also turn on "all files access" to bring back downloaded documents). Cue accepts any file type too (attached in the agent chat named by `CUE_CHAT_ROOM` in `.env`). Vooy doesn't take files yet, because its app does not accept the share sheet.
 
 Anything that costs money — payments, booking confirmations — is **always asked first.** The summary ends with
 "Shall I proceed?" and a [Proceed] button; nothing is confirmed until you press it.
@@ -74,7 +76,10 @@ flowchart LR
 - **Claude (the chair)** reads your message, decides which assistants to ask, in what order and with what
   question, reads each answer, chooses the next move, and writes the summary.
 - **The phone worker app**: the assistant apps have no public API, so the worker opens them, types the message
-  and reads the reply on your behalf (Android accessibility service).
+  and reads the reply on your behalf (Android accessibility service). It keeps the CPU awake so the link survives
+  a dark screen, and the server waits 20 s for a dropped phone to reconnect. The last drop reason and the drops in the
+  past hour show under "Phone" in the bot panel.
+- **A "원탁" chat in each assistant app**: if the app has a chat named 원탁 (a Muse side chat, a Pickle extra chat, a Cue agent), the hub switches to it before sending; otherwise it uses the open chat. Rename it with `MUSE_CHAT_ROOM`, `PICKLE_CHAT_ROOM`, `CUE_CHAT_ROOM` in `.env` (Vooy has a single chat).
 - **Rooms** are conversations. Claude remembers what was said earlier in each room.
 
 ### One question, end to end
@@ -189,28 +194,16 @@ sequenceDiagram
   P->>You: Claude's answer
 ```
 
-### Introduction to register with the assistant (once)
+### Give each assistant its own token (in the web UI)
 
-Tell the outside assistant who it is in your roundtable and how to reach a room. Send this to that assistant
-and ask it to remember it; fill in the `<…>` parts.
+In the bot panel, open **Inbox → Manage**, pick the assistant and the device (e.g. Pickle · Galaxy Note9) and **Issue**.
 
-```
-From now on you are "Pickle", a participant in my Roundtable meetings.
-When I say "send △△ to the roundtable room ○○", make the request below and show me the answer as-is.
+- Tokens are per assistant × device. Messages show in the room under the token's name, e.g. `(opinion from Pickle@Galaxy Note9)`, whatever `from` the assistant writes.
+- The registration text with the token is shown once. **Send DM** makes the hub send it straight to that assistant's app (and shows its reply); for an outside assistant, **Copy** it and paste it there.
+- The assistant can send file URLs along with the text (`files: [{"url": "https://…"}]`); the hub fetches them as attachments. If assistants in the run made files, the answer lists them with URLs to fetch using the same token.
+- **Revoke** a token from the list if in doubt; only that assistant is cut off.
+- The old shared `.env` `HUB_INBOX_TOKEN` still works (and only then is `from` used). Remove it once every assistant has its own token.
 
-URL: https://<your domain>/api/inbox
-Headers: Authorization: Bearer <HUB_INBOX_TOKEN>, Content-Type: application/json
-Body: {"room": "room name", "text": "what to send", "from": "Pickle"}
-
-- 200: show me `answer`.
-- 202: wait retry_after_s seconds, then GET https://<your domain> + result_url with the same headers.
-- 404: ask me which room from the `rooms` list. 401: tell me the token is wrong.
-- Make clear it is your opinion, and never make payment or booking decisions on my behalf.
-```
-
-> The token is a password. Copy `HUB_INBOX_TOKEN` from `.env` yourself and rotate it if in doubt. Messages
-> from outside appear in the room as `(opinion from …)`.
->
 > Response codes, polling and a script example: [external agent guide](docs/agent-inbox-guide.md) (Korean).
 
 ---

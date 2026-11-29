@@ -3,6 +3,7 @@
 DB 주소는 HUB_TEST_DATABASE_URL, 없으면 레포 루트 .env 의 postgres 계정으로 만든다.
 """
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import text  # noqa: E402
+from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
 from app.auth import hash_password, new_totp_secret  # noqa: E402
 from app.db import get_sessionmaker  # noqa: E402
@@ -37,7 +39,15 @@ from app.models import Operator  # noqa: E402
 HUB_DIR = Path(__file__).resolve().parents[1]
 USERNAME = "operator"
 PASSWORD = "correct horse battery staple"
-TABLES = "hub_file, tool_call, run, message, bot_thread, session, session_group, bot, operator"
+TABLES = "bot_dm, inbox_token, hub_file, tool_call, run, message, bot_thread, session, session_group, bot, operator"
+
+
+async def _reset_schema() -> None:
+    eng = create_async_engine(TEST_DB_URL)
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+    await eng.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -46,7 +56,8 @@ def migrated_db():
     cfg = Config(str(HUB_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(HUB_DIR / "alembic"))
     cfg.cmd_opts = type("Opts", (), {"x": [f"url={TEST_DB_URL}"]})()
-    command.downgrade(cfg, "base")
+    # downgrade 로 비우지 않는다: 되돌릴 수 없는 마이그레이션(열린 방 폐기 b5c6d7e8f9a0)이 있다
+    asyncio.run(_reset_schema())
     command.upgrade(cfg, "head")
     yield
 

@@ -79,6 +79,10 @@ class MockDriver:
         """첨부를 받고 만든 파일을 돌려주게 하는 글. 첨부를 받지 않는 어댑터는 None(→ unsupported 확인)."""
         return "[mock:file] 이걸로 만들어 줘"
 
+    def late_text(self) -> str | None:
+        """ask 시간이 지난 뒤 답하게 하는 글. 늦은 답(followup)을 켜지 않은 어댑터는 None(건너뜀)."""
+        return None
+
     def expire_login(self) -> None:
         compose("exec", "-T", self.service, "rm", "-f", "/data/session.json")
 
@@ -149,6 +153,9 @@ class PhoneChatDriver(MockDriver):
 
     def slow_text(self, s: str) -> str:
         return f"[chat:slow] {s}"
+
+    def late_text(self) -> str | None:
+        return "[chat:late] 영상 만들어 줘"
 
     def buttons_text(self) -> str:
         return "[chat:buttons] 강남 식당 추천해줘"

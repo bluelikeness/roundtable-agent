@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import org.json.JSONObject;
@@ -21,6 +22,10 @@ import java.util.concurrent.Executors;
  * (접근성 서비스는 켜져 있는 동안 시스템이 살려 두므로 별도 포그라운드 서비스가 필요 없다).
  *
  * 휴대폰이 바깥으로 연결하고 끊기면 지수 백오프(1→30초)로 다시 붙는다. 하트비트는 15초.
+ *
+ * 워커가 도는 동안 CPU 만 깨워 둔다(PARTIAL_WAKE_LOCK, 화면은 끈 채). 2026-11-28 노트9: 화면이 꺼지면 CPU 가 잠들어
+ * 하트비트 스레드의 sleep 이 멈췄고, 게이트웨이가 45초 무소식으로 몇 분마다 연결을 끊었다(절전 예외·포그라운드
+ * 알림은 CPU 를 깨워 두지 않는다).
  */
 final class Worker {
     private static final long PING_MS = 15_000;
@@ -45,6 +50,7 @@ final class Worker {
     private volatile boolean running = true;
     private volatile WsClient ws;
     private Thread thread;
+    private PowerManager.WakeLock cpu;
 
     private Worker(A11y svc) {
         this.ctx = svc.getApplicationContext();
@@ -143,7 +149,30 @@ final class Worker {
 
     // --- 연결 -------------------------------------------------------------
 
+    private void holdCpu() {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            cpu = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "roundtable:worker");
+            cpu.setReferenceCounted(false);
+            cpu.acquire();
+            WLog.add("CPU 깨워 두기 켜짐(하트비트가 잠들지 않게)");
+        } catch (Exception e) {
+            cpu = null;
+            WLog.add("CPU 깨워 두기 실패: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void releaseCpu() {
+        try { if (cpu != null && cpu.isHeld()) cpu.release(); } catch (Exception ignored) { }
+        cpu = null;
+    }
+
     private void loop() {
+        holdCpu();
+        try { loopInner(); } finally { releaseCpu(); }
+    }
+
+    private void loopInner() {
         long backoff = 1000;
         while (running) {
             String url = url(ctx), token = token(ctx);
@@ -168,6 +197,7 @@ final class Worker {
                 hello.put("version", Updater.currentName(ctx) + "(" + Updater.currentVersion(ctx) + ")");
                 hello.put("sdk", Build.VERSION.SDK_INT);
                 hello.put("android", Build.VERSION.RELEASE);
+                hello.put("cpu_awake", cpu != null && cpu.isHeld());
                 if (lastError != null) hello.put("last_error", lastError);
                 lastError = null;
                 String crash = takeCrash(ctx);

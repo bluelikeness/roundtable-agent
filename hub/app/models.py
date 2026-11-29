@@ -203,3 +203,37 @@ class HubFile(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[datetime] = _ts()
+
+
+class InboxToken(Base):
+    """바깥 입구(/api/inbox) 토큰. 봇×기기마다 하나(예: "피클@갤럭시 노트9"). 토큰 원문은 두지 않고 SHA-256 만.
+
+    보낸이 이름은 이 name 으로 고정한다(본문의 from 은 무시). 폐기하면 revoked_at 이 찍히고 더는 통과하지 않는다."""
+
+    __tablename__ = "inbox_token"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    bot: Mapped[str | None] = mapped_column(String(64))  # 허브 봇 이름(안내 DM 을 보낼 어댑터). 바깥 봇이면 None
+    device: Mapped[str | None] = mapped_column(String(120))  # 휴대폰 이름(게이트웨이 표기). 기기와 무관하면 None
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    hint: Mapped[str] = mapped_column(String(12), nullable=False)  # 목록에서 알아볼 앞 몇 글자
+    created_at: Mapped[datetime] = _ts()
+    last_used_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True, default_now=False)
+
+
+class BotDm(Base):
+    """봇 메뉴 "DM 보내기"의 주고받은 글(방 없이 그 봇과만). 창을 닫았다 열어도 이어 보이게 남긴다.
+
+    role: me(내가 보낸 글) | bot(봇 답) | late(시간 초과 뒤 늦게 온 답) | err(보내지 못함). files 는 허브 파일 메타 목록."""
+
+    __tablename__ = "bot_dm"
+    __table_args__ = (Index("ix_bot_dm_bot_id", "bot", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bot: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    files: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()

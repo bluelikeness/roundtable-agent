@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from adapters.base import AdapterConfig, BotAdapter, CodeLogin, RawMessage, Structured, Thread
+from adapters.base import AdapterConfig, BackendDown, BotAdapter, CodeLogin, RawMessage, Structured, Thread
 from adapters.mock.adapter import MockAdapter
 
 
@@ -237,3 +237,126 @@ def test_ask_description_marks_any_file_type():
     some = ask_description(SimpleNamespace(description="봇", accepts_files=("image/", "application/pdf")))
     assert "image/*, application/pdf" in some
     assert "받지 않는다" in ask_description(SimpleNamespace(description="봇", accepts_files=()))
+
+
+class SlowAdapter(ProgressAdapter):
+    """ask 시간 안에는 답하지 않고 그 뒤에 답하는 봇(긴 작업)."""
+
+    progress_patterns = []
+    blind_resend = False  # 휴대폰처럼 무조건 다시 보내지 않는다
+
+    def __init__(self, *a, answer_after: float = 1.5, **k):
+        super().__init__(*a, **k)
+        self.answer_after = answer_after
+
+    async def _collect(self, thread: Thread, deadline: float):
+        if time.monotonic() - self.t_send > self.answer_after:
+            return [RawMessage(id="r", text="영상 완성했어요")]
+        return []
+
+
+def _slow(tmp_path, **followup):
+    return SlowAdapter(
+        AdapterConfig(
+            name="slow", description="d", timeouts={"quiet_s": 0.1}, hub_webhook="http://hub.test/internal/bot-status",
+            followup={"max_s": 5, "poll_s": 0.2, "window_s": 0.6, **followup},
+        ),
+        tmp_path,
+        token="t",
+    )
+
+
+async def test_late_answer_is_posted_to_room_after_timeout(tmp_path, monkeypatch):
+    """시간 초과로 끝난 ask 의 답이 나중에 오면 허브 /internal/followup 으로 그 방(thread_id)에 넣는다."""
+    monkeypatch.setattr("adapters.base.TIMEOUT_MIN", 1)
+    posted: list[tuple[str, dict, dict]] = []
+
+    async def fake_post(self, url, json=None, headers=None, **k):
+        posted.append((url, json, headers))
+        return type("R", (), {"status_code": 200, "text": ""})()
+
+    monkeypatch.setattr("httpx.AsyncClient.post", fake_post)
+    a = _slow(tmp_path)
+    a.poll_s = 0.02
+    r = await a.ask("영상 만들어 줘", "sess-1", timeout_s=1)
+    assert r.error == "timeout"
+    assert a.logs[-1].get("followup") is True
+    for _ in range(100):
+        if posted:
+            break
+        await asyncio.sleep(0.05)
+    url, body, headers = posted[0]
+    assert url == "http://hub.test/internal/followup"
+    assert body == {"bot": "slow", "thread_id": "sess-1", "text": "영상 완성했어요", "files": []}
+    assert headers == {"X-Hub-Token": "t"}
+    assert a.sends == 1  # 늦은 답을 기다리느라 다시 보내지 않는다
+
+
+async def test_late_answer_survives_phone_drop(tmp_path, monkeypatch):
+    """2026-11-28 노트9: 늦은 답을 지켜보는 동안 휴대폰이 잠깐 끊겼다. 한 번 못 봤다고 그만두지 않고 남은 시간 동안 다시 본다."""
+    monkeypatch.setattr("adapters.base.TIMEOUT_MIN", 1)
+    posted: list = []
+
+    async def fake_post(self, url, json=None, headers=None, **k):
+        posted.append(json)
+        return type("R", (), {"status_code": 200, "text": ""})()
+
+    monkeypatch.setattr("httpx.AsyncClient.post", fake_post)
+    a = _slow(tmp_path)
+    a.poll_s = 0.02
+    a.FOLLOWUP_RETRY_S = 0.05
+    drops = {"left": 2}
+    real_collect = a._collect
+
+    async def flaky(thread, deadline):
+        if a._followup_task is not None and drops["left"] > 0:
+            drops["left"] -= 1
+            raise BackendDown("휴대폰이 연결돼 있지 않음: 하트비트 없음")
+        return await real_collect(thread, deadline)
+
+    monkeypatch.setattr(a, "_collect", flaky)
+    r = await a.ask("영상 만들어 줘", "sess-1", timeout_s=1)
+    assert r.error == "timeout"
+    for _ in range(100):
+        if posted:
+            break
+        await asyncio.sleep(0.05)
+    assert drops["left"] == 0
+    assert posted and posted[0]["text"] == "영상 완성했어요"
+
+
+async def test_new_ask_stops_waiting_for_late_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr("adapters.base.TIMEOUT_MIN", 1)
+    posted: list = []
+
+    async def fake_post(self, url, json=None, headers=None, **k):
+        posted.append(json)
+        return type("R", (), {"status_code": 200, "text": ""})()
+
+    monkeypatch.setattr("httpx.AsyncClient.post", fake_post)
+    a = _slow(tmp_path, poll_s=1.0)
+    a.poll_s = 0.02
+    assert (await a.ask("긴 일", "sess-1", timeout_s=1)).error == "timeout"
+    task = a._followup_task
+    assert task is not None
+    a.answer_after = 0.0
+    r = await a.ask("다른 질문", "sess-1", timeout_s=2)
+    assert r.ok and task.cancelled()
+    await asyncio.sleep(1.2)
+    assert posted == []
+
+
+async def test_followup_off_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr("adapters.base.TIMEOUT_MIN", 1)
+    a = _slow(tmp_path, max_s=0)
+    a.poll_s = 0.02
+    assert (await a.ask("긴 일", "sess-1", timeout_s=1)).error == "timeout"
+    assert a._followup_task is None and "followup" not in a.logs[-1]
+
+
+def test_ask_description_mentions_late_answer(tmp_path):
+    from adapters.mcp_server import ask_description
+
+    on = _slow(tmp_path, max_s=1800)
+    assert "[늦은 답: slow]" in ask_description(on) and "30분" in ask_description(on)
+    assert "늦은 답" not in ask_description(_slow(tmp_path, max_s=0))

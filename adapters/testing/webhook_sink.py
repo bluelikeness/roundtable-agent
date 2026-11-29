@@ -3,6 +3,8 @@
 허브 파일 보관함(/internal/files)의 메모리 대역도 둔다: 계약 테스트가 첨부를 올리고(POST),
 어댑터가 받아 가고(GET), 봇이 만든 파일을 올린다(POST). GET /files 로 올라온 목록을 본다.
 
+늦은 답(/internal/followup)도 기록하고 GET /followups 로 보여 준다.
+
 허브의 실제 웹훅 대신 테스트 compose 오버레이(tests/contract/compose.yml)에서만 띄운다.
 """
 
@@ -21,6 +23,7 @@ from adapters.base import read_token
 
 TOKEN = read_token()
 CALLS: list[dict] = []
+FOLLOWUPS: list[dict] = []
 FILES: dict[str, dict] = {}
 
 
@@ -69,6 +72,20 @@ async def files_get(request: Request) -> Response:
     return Response(f["data"], media_type=f["mime"], headers={"Content-Disposition": cd})
 
 
+async def followup_post(request: Request) -> JSONResponse:
+    """늦은 답(허브 POST /internal/followup 대역). 받은 그대로 기록한다."""
+    if not _token_ok(request):
+        return JSONResponse({"detail": "bad_token"}, status_code=401)
+    FOLLOWUPS.append(await request.json())
+    return JSONResponse({"run_id": "r", "session_id": "s"})
+
+
+async def followups(request: Request) -> JSONResponse:
+    if request.method == "DELETE":
+        FOLLOWUPS.clear()
+    return JSONResponse(FOLLOWUPS)
+
+
 async def files_list(request: Request) -> JSONResponse:
     return JSONResponse([{k: v for k, v in f.items() if k != "data"} for f in FILES.values()])
 
@@ -80,6 +97,8 @@ app = Starlette(
         Route("/internal/files", files_post, methods=["POST"]),
         Route("/internal/files/{fid}", files_get, methods=["GET"]),
         Route("/files", files_list, methods=["GET"]),
+        Route("/internal/followup", followup_post, methods=["POST"]),
+        Route("/followups", followups, methods=["GET", "DELETE"]),
     ]
 )
 

@@ -75,6 +75,45 @@ export interface LoginSubmitResult {
   next?: string;
 }
 
+/** 봇 DM 기록 한 줄(GET /api/bots/<봇>/dm). role: me | bot | late(늦은 답) | err */
+export interface DmLine {
+  id: number;
+  role: string;
+  text: string;
+  files: FileRef[];
+  created_at: string;
+}
+
+export interface DmList {
+  items: DmLine[];
+  /** 그 봇의 답을 기다리는 중 */
+  pending: boolean;
+}
+
+/** 바깥 입구 토큰(GET /api/inbox/tokens). 원문은 발급할 때 한 번만 온다 */
+export interface InboxTokenItem {
+  id: string;
+  name: string;
+  bot: string | null;
+  device: string | null;
+  hint: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface InboxTokenList {
+  items: InboxTokenItem[];
+  /** 옛 공용 토큰(HUB_INBOX_TOKEN)이 아직 켜져 있음 */
+  legacy_on: boolean;
+}
+
+export interface InboxTokenIssued {
+  item: InboxTokenItem;
+  token: string;
+  guide: string;
+}
+
 /** GET /api/bots/<bot>/logs 항목(어댑터 GET /logs). 디버깅용이라 느슨하게 받는다 */
 export type BotLogEntry = Record<string, unknown>;
 
@@ -88,6 +127,10 @@ export interface PhoneRow {
   last_seen_at: number | null;
   connected: boolean;
   preferred: boolean;
+  /** 워커가 CPU 를 깨워 두는지. null 이면 옛 워커(화면이 꺼지면 연결이 끊길 수 있음) */
+  cpu_awake?: boolean | null;
+  /** 마지막 끊김(게이트웨이가 기억). 끊긴 적 없으면 null */
+  last_drop?: { reason: string | null; ago_s: number; drops_1h: number; phone_said: string | null } | null;
 }
 
 export interface PhoneOut {

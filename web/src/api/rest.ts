@@ -1,5 +1,5 @@
 // 허브 REST fetch 래퍼. 인증은 HttpOnly 쿠키라 credentials 만 맞추면 된다.
-import type { BotInfo, BotLogEntry, BotStatusPayload, ClaudeStatus, FileRef, LoginStart, PhoneOut, LoginSubmitResult, MessageOut, SessionOut, GroupOut, ModelName } from "./types";
+import type { BotInfo, BotLogEntry, BotStatusPayload, ClaudeStatus, DmList, FileRef, InboxTokenIssued, InboxTokenList, LoginStart, PhoneOut, LoginSubmitResult, MessageOut, SessionOut, GroupOut, ModelName } from "./types";
 
 export class HttpError extends Error {
   constructor(
@@ -80,6 +80,14 @@ export const api = {
   claudeStatus: () => request<ClaudeStatus>("GET", "/api/claude/status"),
   phone: () => request<PhoneOut>("GET", "/api/phone"),
   setPhone: (device: string) => request<PhoneOut>("PUT", "/api/phone/prefer", { device }),
+  botDm: (bot: string, after = 0) => request<DmList>("GET", `/api/bots/${enc(bot)}/dm?after=${after}`),
+  sendBotDm: (bot: string, text: string) => request<DmList>("POST", `/api/bots/${enc(bot)}/dm`, { text }),
+  inboxTokens: () => request<InboxTokenList>("GET", "/api/inbox/tokens"),
+  issueInboxToken: (body: { name: string; bot: string | null; device: string | null }) =>
+    request<InboxTokenIssued>("POST", "/api/inbox/tokens", body),
+  revokeInboxToken: (id: string) => request<void>("DELETE", `/api/inbox/tokens/${id}`),
+  dmInboxToken: (id: string, token: string) =>
+    request<{ ok: boolean; reply: string; error: string | null }>("POST", `/api/inbox/tokens/${id}/dm`, { token }),
 };
 
 const enc = encodeURIComponent;

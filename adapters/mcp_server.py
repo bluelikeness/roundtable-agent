@@ -58,7 +58,19 @@ def _result(payload: dict[str, Any]) -> types.CallToolResult:
 
 
 def ask_description(adapter: "BotAdapter") -> str:
-    """봇 설명 끝에 첨부를 받는지 한 줄 붙인다. Claude 가 보내기 전에 고를 수 있게."""
+    """봇 설명 끝에 첨부를 받는지(와 늦은 답을 넣는지) 붙인다. Claude 가 보내기 전에 고를 수 있게."""
+    text = _files_description(adapter)
+    cfg = getattr(adapter, "config", None)
+    minutes = int(cfg.followup.max_s // 60) if cfg is not None else 0
+    if minutes > 0:
+        text += (
+            f"\n\n늦은 답: error=timeout 으로 끝나도 봇은 일을 계속할 수 있다. 답이 끝나면(최대 {minutes}분) "
+            f"이 방에 \"[늦은 답: {adapter.name}]\" 메시지로 들어온다(만든 파일은 첨부로)."
+        )
+    return text
+
+
+def _files_description(adapter: "BotAdapter") -> str:
     if "*" in adapter.accepts_files:
         return (
             f"{adapter.description}\n\n첨부(attachments): 모든 종류의 파일을 받는다(봇 앱이 그 종류를 받지 않으면 "

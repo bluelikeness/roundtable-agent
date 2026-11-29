@@ -243,6 +243,15 @@ async def claude_status(
 # --- 사용할 폰 ---
 
 
+class PhoneDrop(BaseModel):
+    """마지막 끊김(게이트웨이 기록). 휴대폰이 몇 분마다 끊기는지 화면에서 바로 보이게 한다."""
+
+    reason: str | None = None
+    ago_s: int = 0
+    drops_1h: int = 0
+    phone_said: str | None = None
+
+
 class PhoneRow(BaseModel):
     device: str
     android: str | None = None
@@ -251,6 +260,8 @@ class PhoneRow(BaseModel):
     last_seen_at: int | None = None
     connected: bool = False
     preferred: bool = False
+    cpu_awake: bool | None = None  # 워커가 CPU 를 깨워 두는지(None: 옛 워커)
+    last_drop: PhoneDrop | None = None
 
 
 class PhoneOut(BaseModel):

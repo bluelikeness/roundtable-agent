@@ -13,6 +13,7 @@ import {
   setUi,
   useStore,
 } from "../../store";
+import { InboxSection } from "./InboxTokens";
 import { PhoneSection } from "./PhoneSection";
 import { formatTokens, rowView } from "./status";
 
@@ -85,6 +86,9 @@ function BotRow({ bot, color, now }: { bot: BotInfo; color: string; now: number 
                 대화 초기화
               </button>
             )}
+            <button role="menuitem" onClick={act(() => openSheet({ kind: "dm", bot: bot.name }))}>
+              DM 보내기
+            </button>
             <button role="menuitem" onClick={act(() => openSheet({ kind: "logs", bot: bot.name }))}>
               로그 보기
             </button>
@@ -140,6 +144,7 @@ export function BotPanelBody() {
         {bots.length === 0 && <li className="muted">등록된 봇이 없습니다</li>}
       </ul>
       <PhoneSection />
+      <InboxSection />
       <ClaudeSection />
     </>
   );

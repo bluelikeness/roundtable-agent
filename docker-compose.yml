@@ -45,6 +45,8 @@ services:
       HUB_RUNNER_URL: http://runner:8700
       # 바깥 입구 POST /api/inbox 토큰(비면 닫힘). 피클 등이 방에 의견을 넣을 때 쓴다
       HUB_INBOX_TOKEN: ${HUB_INBOX_TOKEN:-}
+      # 봇별 바깥 입구 안내문에 넣을 원탁 주소(PUBLIC_HOST 가 있으면 https://PUBLIC_HOST)
+      HUB_PUBLIC_URL: ${PUBLIC_HOST:+https://${PUBLIC_HOST}}
       # 봇 상태 패널 "사용할 폰"(우선 휴대폰 바꾸기)
       HUB_PHONE_GATEWAY_URL: http://phone-gateway:9200
     secrets:
@@ -189,6 +191,8 @@ services:
     command: ["python", "-m", "adapters.pickle"]
     environment:
       HUB_WEBHOOK_URL: http://hub-api:8000/internal/bot-status
+      # 앱에 이 이름의 대화가 있으면 거기로 보낸다(없으면 열려 있는 대화). 비우면 "원탁"
+      PICKLE_CHAT_ROOM: ${PICKLE_CHAT_ROOM:-}
       ANDROID_DEVICE_FACTORY: adapters.phone.device:PhoneDevice
       PHONE_GATEWAY_URL: http://phone-gateway:9200
     volumes:
@@ -199,6 +203,8 @@ services:
     command: ["python", "-m", "adapters.muse"]
     environment:
       HUB_WEBHOOK_URL: http://hub-api:8000/internal/bot-status
+      # 앱에 이 이름의 사이드 채팅이 있으면 거기로 보낸다(없으면 열려 있는 대화). 비우면 "원탁"
+      MUSE_CHAT_ROOM: ${MUSE_CHAT_ROOM:-}
       ANDROID_DEVICE_FACTORY: adapters.phone.device:PhoneDevice
       PHONE_GATEWAY_URL: http://phone-gateway:9200
     volumes:
@@ -209,7 +215,7 @@ services:
     command: ["python", "-m", "adapters.cue"]
     environment:
       HUB_WEBHOOK_URL: http://hub-api:8000/internal/bot-status
-      # Cue 에서 쓸 에이전트 대화방 이름(계정마다 다름). 비우면 열려 있는 대화방을 쓴다
+      # Cue 에서 쓸 에이전트 대화방 이름(계정마다 다름). 비우면 "원탁"(없으면 열려 있는 대화방)
       CUE_CHAT_ROOM: ${CUE_CHAT_ROOM:-}
       ANDROID_DEVICE_FACTORY: adapters.phone.device:PhoneDevice
       PHONE_GATEWAY_URL: http://phone-gateway:9200

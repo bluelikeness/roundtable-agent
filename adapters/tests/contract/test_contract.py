@@ -69,6 +69,26 @@ async def test_ask_timeout_retries_once_then_fails(target: Target):
     assert bool((await last_log(target, thread)).get("retried")) is not phone
 
 
+async def test_late_answer_goes_to_room_after_timeout(target: Target):
+    """늦은 답(03 4장): 시간 초과 뒤에 온 답을 허브 /internal/followup 으로 그 방(thread_id)에 넣는다."""
+    text = target.driver.late_text()
+    if text is None:
+        pytest.skip("늦은 답을 켜지 않은 어댑터")
+    thread = tid("late")
+    r = await ask(target, text, thread, timeout_s=10)
+    assert r["ok"] is False and r["error"] == "timeout"
+    assert (await last_log(target, thread)).get("followup") is True
+    got = None
+    async with httpx.AsyncClient(base_url=SINK_URL) as sink:
+        for _ in range(120):
+            got = next((f for f in (await sink.get("/followups")).json() if f["thread_id"] == thread), None)
+            if got:
+                break
+            await asyncio.sleep(0.5)
+    assert got is not None, "늦은 답이 허브로 오지 않았습니다"
+    assert got["bot"] == target.name and "echo: 영상 만들어 줘" in got["text"]
+
+
 async def test_ask_login_expired(target: Target):
     async with httpx.AsyncClient(base_url=SINK_URL) as sink:
         await sink.delete("/calls")

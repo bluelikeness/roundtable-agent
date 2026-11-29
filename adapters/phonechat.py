@@ -32,8 +32,21 @@ selectors.yaml 키 (input·input_u2·send 는 셀렉터 하나 또는 후보 목
   login_markers     로그인 화면에만 있는 글자
   text_from_desc    true 면 글을 content-desc 에서도 읽는다(Flutter 앱: Cue. 말풍선 글이 text 가 아니라 desc 에 있다)
   send_only_with_text  true 면 전송 버튼이 글이 있을 때만 보인다(누른 뒤 사라지면 전송됨)
+  save_media    결과 저장: 답 안의 그림·파일(내 말풍선 아래의 큰 누를 수 있는 노드)을 눌러 크게 보기를 연 뒤 누를
+                저장 버튼 셀렉터 목록. 봇 앱은 결과를 채팅에만 보여 주므로, 이걸 눌러야 휴대폰에 저장돼 가져올 수 있다
+                (2026-11-27 노트9: 피클 "사진 저장", 뮤즈 "다운로드")
   share_steps   첨부: 공유하기로 파일을 넘긴 뒤 앱이 띄우는 중간 화면에서 차례로 누를 셀렉터 목록(대화 고르기 등).
-                보이는 것만 누르고, 끝나면 입력창이 보여야 한다
+                보이는 것만 누르고, 끝나면 입력창이 보여야 한다. {name_env: 환경변수} 는 chat_tabs 와 같다
+  room_env      대화방 이름을 담은 환경변수(예: MUSE_CHAT_ROOM, 비면 "원탁"). 보내기 전에 머리글이 그 이름이 아니면
+                room_list 를 눌러 대화 목록을 열고 그 이름의 항목을 누른다. 목록에 없으면 닫고 지금 대화로 보낸다
+                (ROOM_RECHECK_S 동안은 다시 찾지 않는다). 2026-11-29: 봇마다 "원탁" 대화방이 있으면 거기로 보낸다
+  room_list     대화 목록을 여는 버튼 셀렉터 목록(뮤즈 "사이드 패널 열기", 피클 "메뉴", Cue "채팅")
+  share_leave_first  true 면 공유하기 전에 뒤로가기로 앱 화면을 닫는다. 이미 떠 있는 앱이 공유를 무시하는 경우
+                (2026-11-28 노트9 Cue: 대화가 열려 있으면 공유해도 아무 일이 없고, 닫혀 있으면 "보내기…" 화면이 떴다)
+  send_with_attachment  rightmost_pre_row: 첨부를 붙인 질문은 글 넣기 전 입력줄 맨 오른쪽 자리의 버튼을 전송으로 누른다
+                (Cue: 그림이 붙으면 맨 오른쪽이 ↑, 글을 넣으면 입력창이 위로 올라가 행 규칙이 빈다)
+  share_picker  공유 대상 고르기 화면 표시(예: Cue "보내기…"). 이게 보이는 동안은 입력창이 있어도(캡션 칸) 대화방이
+                아니므로 share_steps 를 누른다
 
 첨부(2026-11-27, config.yaml android.accepts_files·collect_files)
   넣기: 허브 파일 → 게이트웨이 중계(/files) → 워커가 받아 공유하기(ACTION_SEND)로 봇 앱에 넘긴다 → 이어서 글을 보낸다.
@@ -201,6 +214,8 @@ class PhoneChatAdapter(AndroidAdapter):
         if self.android.accepts_files and hasattr(self.device, "share"):
             self.accepts_files = tuple(self.android.accepts_files)
         self._files_since_ms: int | None = None
+        self._attached = False  # 이번 질문에 첨부를 붙였는지(send_with_attachment)
+        self._room_missing_until = 0.0  # 대화방을 못 찾았으면 이때까지 다시 찾지 않는다
         self._collected: set[int] = set()  # 이미 가져온 저장 파일(시계 여유 때문에 다음 질문에서 다시 보이지 않게)
 
     # --- 화면 읽기 ---------------------------------------------------------
@@ -244,8 +259,13 @@ class PhoneChatAdapter(AndroidAdapter):
     # --- 준비 --------------------------------------------------------------
 
     def _chat_tabs(self) -> list[dict[str, Any]]:
+        return self._expand_names(self.sel.get("chat_tabs") or [])
+
+    @staticmethod
+    def _expand_names(sels: list) -> list[dict[str, Any]]:
+        """{name_env: 환경변수} 를 그 값(대화방 이름)으로 시작하는 누를 수 있는 항목 셀렉터로 바꾼다. 값이 없으면 뺀다."""
         out = []
-        for sel in self.sel.get("chat_tabs") or []:
+        for sel in sels:
             if isinstance(sel, dict) and "name_env" in sel:
                 name = os.environ.get(str(sel["name_env"]), "").strip()
                 if name:
@@ -274,6 +294,76 @@ class PhoneChatAdapter(AndroidAdapter):
                 return
         raise BackendDown(f"{self.name} 대화 입력창을 찾지 못함(셀렉터 확인 필요)")
 
+    ROOM_RECHECK_S = 600.0
+    ROOM_DEFAULT = "원탁"
+
+    def _room_name(self) -> str:
+        env = self.sel.get("room_env")
+        if not env:
+            return ""
+        return (os.environ.get(str(env)) or self.ROOM_DEFAULT).strip()
+
+    def _header_limit(self, root: UiNode) -> int:
+        win = self.app_window(root) if self.phone_mode else None
+        top, bottom = (win.top, win.bottom) if win is not None else (0, root.bounds.bottom or 2000)
+        return top + max(150, (bottom - top) // 8)
+
+    def _named(self, root: UiNode, name: str) -> list[UiNode]:
+        return [n for n in self._app_nodes(root) if not n.bounds.empty and name in (n.text.strip(), n.desc.strip())]
+
+    def _in_room(self, root: UiNode, name: str) -> bool:
+        """머리글(앱 창 위쪽 1/8)에 그 이름만 적힌 글이 있으면 그 대화방이다."""
+        limit = self._header_limit(root)
+        return any(n.bounds.top < limit for n in self._named(root, name))
+
+    def _room_item(self, root: UiNode, name: str, before: set[tuple] | None = None) -> UiNode | None:
+        """목록에서 그 이름의 항목(누를 수 있는 노드, 글만 있으면 누를 수 있는 조상). 목록을 열기 전에도 그 자리에
+        있던 것(뒤 화면의 머리글 등)은 뺀다. Cue 서랍은 목록이 화면 맨 위부터라 머리글 띠로는 가를 수 없다."""
+        for n in self._named(root, name):
+            if before and n.bounds.as_tuple() in before:
+                continue
+            node: UiNode | None = n
+            for _ in range(4):
+                if node is None or node.clickable:
+                    break
+                node = node.parent
+            if node is not None and node.clickable:
+                return node
+        return None
+
+    async def _ensure_room(self) -> None:
+        """보내기 전: 대화방(room_env)이 있으면 그 방으로. 없거나 못 찾으면 지금 대화 그대로(기록만 남긴다)."""
+        name = self._room_name()
+        if not name or not self.phone_mode or time.monotonic() < self._room_missing_until:
+            return
+        root = await self.tree()
+        if self._in_room(root, name):
+            return
+        before = {n.bounds.as_tuple() for n in self._named(root, name)}
+        opener = find_first(root, self.sel.get("room_list") or [])
+        if opener is None:
+            log.info("대화방 '%s': 목록 버튼이 보이지 않음 → 지금 대화로 보냄", name)
+            return
+        await self.tap(opener)
+        item = None
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 3.0
+        while item is None and loop.time() < end:
+            await asyncio.sleep(0.6)
+            item = self._room_item(await self.tree(), name, before)
+        if item is None:
+            await self.device.press("back")
+            await asyncio.sleep(0.8)
+            self._room_missing_until = time.monotonic() + self.ROOM_RECHECK_S
+            log.info("대화방 '%s' 이(가) 목록에 없음 → 지금 대화로 보냄(%.0f분 뒤 다시 찾음)", name, self.ROOM_RECHECK_S / 60)
+            if await self._wait_input(3) is None:
+                await self._ensure_ready()
+            return
+        await self.tap(item)
+        if await self._wait_input(6) is None:
+            raise BackendDown(f"{self.name}: 대화방 '{name}' 을(를) 열었지만 입력창이 보이지 않음")
+        log.info("대화방 '%s' 으로 옮김", name)
+
     async def _wait_input(self, timeout_s: float, or_tabs: bool = False) -> UiNode | None:
         """입력창이 보일 때까지. or_tabs 면 눌러 볼 대화 탭·입력줄 버튼이 보여도 멈춘다(앱이 뜬 것)."""
         loop = asyncio.get_running_loop()
@@ -299,11 +389,22 @@ class PhoneChatAdapter(AndroidAdapter):
 
     FILES_SINCE_MARGIN_MS = 3000  # 휴대폰·서버 시계 차이 여유
     COLLECT_MAX = 5
+    SAVE_MIN_PX = 200  # 답 안의 그림으로 볼 최소 크기(가로·세로)
+    SAVE_WAIT_S = 4.0  # 그림을 누른 뒤 저장 버튼이 뜨기를 기다리는 시간
+    SAVED_WAIT_S = 8.0  # 저장을 누른 뒤 파일이 휴대폰에 생기기를 기다리는 시간(뮤즈는 내려받는다)
+    # 크게 보기가 뜬 뒤 저장을 누르기까지, 누른 뒤 닫기까지. 2026-11-27 노트9 뮤즈: 뜨자마자 누르고 1초 뒤 닫으면
+    # 내려받기가 시작되지 않았다(손으로 몇 초 두고 하면 됨)
+    VIEWER_SETTLE_S = 1.5
+    AFTER_SAVE_S = 2.5
     SHARE_INPUT_WAIT_S = 10.0
+    # 늦은 답은 대개 영상처럼 오래 걸린 결과다. 2026-11-28 노트9 피클: "생성 완료" 카드가 뜬 직후에 읽어 아직
+    # 그려지지 않은 영상을 두 번 모두 놓쳤다(조금 뒤 다시 물으면 있었다). 결과가 보일 때까지 이만큼 기다린다
+    FOLLOWUP_MEDIA_WAIT_S = 30.0
 
     async def _run(self, text, thread_id, reset, t0, deadline, record, attachments=None):  # type: ignore[override]
         # 질문 하나 동안 봇 앱이 저장한 파일을 가져오기 위한 시작 시각(ask 는 봇마다 하나씩 돈다)
         self._files_since_ms = int(time.time() * 1000) - self.FILES_SINCE_MARGIN_MS
+        self._attached = False
         return await super()._run(text, thread_id, reset, t0, deadline, record, attachments)
 
     async def _attach(self, thread: Thread, files: list[Attachment]) -> None:
@@ -315,6 +416,12 @@ class PhoneChatAdapter(AndroidAdapter):
         ]
         async with self.screen():
             await self.ensure_device()
+            if self.sel.get("share_leave_first"):
+                await self._leave_app()
+            elif self.sel.get("room_env"):
+                # 공유하기는 앱이 마지막에 연 대화로 들어간다. 먼저 그 앱의 대화방(원탁)을 열어 둔다
+                await self._ensure_ready()
+                await self._ensure_room()
             try:
                 res = await self.device.share(self.android.package, staged)
             except PhoneCommandFailed as e:
@@ -326,12 +433,14 @@ class PhoneChatAdapter(AndroidAdapter):
                 raise BackendDown(f"{self.name} 앱이 공유하기로 열리지 않음")
             loop = asyncio.get_running_loop()
             end = loop.time() + self.SHARE_INPUT_WAIT_S
-            steps = list(self.sel.get("share_steps") or [])
+            steps = self._expand_names(self.sel.get("share_steps") or [])
+            picker = self.sel.get("share_picker")
             while True:
                 root = await self.tree()
                 if self._is_login_screen(root):
                     raise LoginRequired(f"{self.name} 로그인 화면")
-                if find_first(root, self.sel["input"]) is not None:
+                on_picker = bool(picker) and find_first(root, picker) is not None
+                if not on_picker and find_first(root, self.sel["input"]) is not None:
                     break
                 step = next((n for n in (find_first(root, sel) for sel in steps) if n is not None), None)
                 if step is not None:
@@ -339,15 +448,114 @@ class PhoneChatAdapter(AndroidAdapter):
                 elif loop.time() >= end:
                     raise BackendDown(f"{self.name}: 공유한 뒤 대화 입력창이 보이지 않음(share_steps 확인 필요)")
                 await asyncio.sleep(0.5)
+        self._attached = True
         log.info("첨부 %d개를 공유하기로 넣음", len(files))
 
+    async def _leave_app(self, tries: int = 5) -> None:
+        """뒤로가기로 봇 앱 화면을 닫는다(앱이 앞에 없을 때까지, 최대 tries 번)."""
+        for _ in range(tries):
+            st = await self.device.state() if hasattr(self.device, "state") else {}
+            if st.get("foreground") != self.android.package:
+                return
+            await self.device.press("back")
+            await asyncio.sleep(0.8)
+
+    def _reply_media(self, root: UiNode) -> list[UiNode]:
+        """내 말풍선 아래의 답 그림·파일: 글이 없는 큰 누를 수 있는 노드(위→아래).
+
+        긴 답(글 + 생성 카드 + 영상)에 밀려 내 말풍선이 화면 위로 사라졌으면, 이 질문에서 한 번 본 뒤라면
+        보이는 것 전부가 내 말풍선 아래다(_new_texts 와 같은 규칙). 2026-11-28 노트9 피클: 늦은 답의 영상을
+        기준점이 없다고 못 찾아 글만 넘겼다."""
+        anchor = self._own_anchor(root)
+        if anchor is not None:
+            line = anchor.bounds.bottom
+        elif self._chat_seen:
+            line = 0
+        else:
+            return []
+        floor = self._floor(root)
+        out: list[UiNode] = []
+        for n in self._app_nodes(root):
+            b = n.bounds
+            if not n.clickable or b.empty or b.top < line or b.bottom > floor:
+                continue
+            if b.right - b.left < self.SAVE_MIN_PX or b.bottom - b.top < self.SAVE_MIN_PX or n.text.strip():
+                continue
+            if any(o.bounds.contains(b) and o is not n for o in out):
+                continue
+            out = [o for o in out if not b.contains(o.bounds)]
+            out.append(n)
+        return sorted(out, key=lambda n: (n.bounds.top, n.bounds.left))[: self.COLLECT_MAX]
+
+    async def _save_reply_media(self) -> int:
+        """답 안의 그림을 하나씩 눌러 앱의 저장 버튼을 누른다(save_media). 누른 수."""
+        save = self.sel.get("save_media")
+        if not save or not self.phone_mode or not self._sent_norm:
+            return 0
+        saved = 0
+        async with self.screen():
+            await self.ensure_foreground()
+            root = await self.tree()
+            items = self._reply_media(root)
+            for i in range(len(items)):
+                root = await self.tree()
+                cur = self._reply_media(root)
+                if i >= len(cur):
+                    break
+                await self.tap(cur[i])
+                loop = asyncio.get_running_loop()
+                end = loop.time() + self.SAVE_WAIT_S
+                btn = None
+                while btn is None and loop.time() < end:
+                    await asyncio.sleep(0.5)
+                    btn = find_first(await self.tree(), save)
+                if btn is not None:
+                    await asyncio.sleep(self.VIEWER_SETTLE_S)
+                    await self.tap(btn)
+                    saved += 1
+                    await asyncio.sleep(self.AFTER_SAVE_S)
+                await self.device.press("back")  # 크게 보기 닫기
+                await asyncio.sleep(1.0)
+                if find_first(await self.tree(), self.sel["input"]) is None:
+                    await self.device.press("back")
+                    await asyncio.sleep(1.0)
+        if saved:
+            log.info("답 안의 그림 %d개를 앱에서 저장함", saved)
+        return saved
+
+    async def _before_followup_extract(self) -> None:
+        if not (self.sel.get("save_media") and self.phone_mode and self._sent_norm and self.android.collect_files):
+            return
+        loop = asyncio.get_running_loop()
+        end = loop.time() + self.FOLLOWUP_MEDIA_WAIT_S
+        async with self.screen():
+            await self.ensure_foreground()
+            while True:
+                found = self._reply_media(await self.tree())
+                if found:
+                    log.info("늦은 답: 답 안의 그림·영상 %d개 보임", len(found))
+                    return
+                if loop.time() >= end:
+                    log.info("늦은 답: %.0f초 기다려도 답 안의 그림·영상이 보이지 않음(글만 넣음)", self.FOLLOWUP_MEDIA_WAIT_S)
+                    return
+                await asyncio.sleep(2.0)
+
     async def _collect_files(self) -> list:
-        """이 질문 동안 봇 앱이 휴대폰에 저장한 사진·영상을 허브에 올린다. 실패는 답을 막지 않는다."""
+        """이 질문 동안 봇 앱이 휴대폰에 저장한 파일을 허브에 올린다. 실패는 답을 막지 않는다."""
         since, self._files_since_ms = self._files_since_ms, None
         if not (self.android.collect_files and since and hasattr(self.device, "media_since")):
             return []
         try:
+            saved = await self._save_reply_media()
+        except Exception as e:  # noqa: BLE001 - 저장 실패는 답을 막지 않는다
+            log.info("답 안의 그림 저장 실패: %s", e)
+            saved = 0
+        try:
             found = await self.device.media_since(since, self.android.package)
+            end = time.monotonic() + self.SAVED_WAIT_S
+            while saved and not found.get("items") and time.monotonic() < end:
+                await asyncio.sleep(1.0)  # 내려받기는 저장을 누른 뒤 조금 걸린다
+                found = await self.device.media_since(since, self.android.package)
         except Exception as e:  # noqa: BLE001
             log.info("저장 파일 확인 실패: %s", e)
             return []
@@ -382,6 +590,9 @@ class PhoneChatAdapter(AndroidAdapter):
         self._thread = thread
         if self.phone_mode and await self.device.current_package() != self.android.package:
             await self._ensure_ready()  # 재전송: 첫 전송 뒤 홈으로 나가 있다
+        if not self._attached:
+            # 첨부를 붙인 뒤에는 옮기지 않는다(공유하기로 붙은 파일이 그 대화에 남는다)
+            await self._ensure_room()
         await self.before_send()
         if hasattr(self.device, "app_version") and time.monotonic() - self._profile_at > self.PROFILE_TTL_S:
             # 세션 동안 바뀌지 않는 값이라 보낼 때마다 묻지 않는다(앱 업데이트는 길어야 PROFILE_TTL_S 늦게 반영)
@@ -629,6 +840,10 @@ class PhoneChatAdapter(AndroidAdapter):
 
         휴대폰은 그림으로 비교한다(자리를 옮긴 옛 버튼을 새 버튼으로 오인하지 않게). 그림이 없으면 None.
         """
+        if self._attached and self.sel.get("send_with_attachment") == "rightmost_pre_row" and self._pre_bounds:
+            hit = self._at_pre_rightmost(root)
+            if hit is not None:
+                return hit
         row = self._row_buttons(root)
         if self.phone_mode and self.sel.get("send_tree_rule") == "rightmost_when_row_grows" and self._pre_bounds:
             # 입력줄 버튼이 늘어야(마이크가 밀리고 ↑ 가 생김) 고른다. 트리는 화면보다 늦게 바뀐다
@@ -646,6 +861,24 @@ class PhoneChatAdapter(AndroidAdapter):
         else:
             new = [n for n in row if self._node_sig(n) not in self._pre_row]
         return max(new, key=lambda n: (n.bounds.right, n.bounds.top)) if new else None
+
+    def _at_pre_rightmost(self, root: UiNode) -> UiNode | None:
+        """첨부를 붙인 뒤: 글 넣기 전 입력줄 맨 오른쪽 자리에 있는 누를 수 있는 노드.
+
+        Cue(2026-11-28 노트9): 그림이 붙으면 글을 넣기 전부터 입력줄 오른쪽 두 버튼 중 맨 오른쪽이 ↑ 이고, 글을
+        넣으면 입력창이 위 줄로 올라가 버튼 줄이 입력창 높이 밖이 된다(행 규칙으로는 빈 줄). 자리가 같은 노드만 고른다."""
+        old = max(self._pre_bounds, key=lambda b: (b[2], b[1]))
+        ox, oy = (old[0] + old[2]) // 2, (old[1] + old[3]) // 2
+        tol = max(20, (old[2] - old[0]) // 3)
+        hits = [
+            n for n in self._app_nodes(root)
+            if n.clickable and not n.bounds.empty and not n.cls.endswith("EditText")
+            and abs(n.bounds.center[0] - ox) <= tol and abs(n.bounds.center[1] - oy) <= tol
+        ]
+        if not hits:
+            return None
+        log.info("첨부 뒤 전송: 글 넣기 전 맨 오른쪽 자리 %s", old)
+        return min(hits, key=lambda n: (n.bounds.right - n.bounds.left) * (n.bounds.bottom - n.bounds.top))
 
     def _grown_row_rightmost(self, row: list[UiNode]) -> UiNode | None:
         """그림이 없을 때(안드로이드 10 등)의 트리 규칙. selectors 의 send_tree_rule: rightmost_when_row_grows 인 앱만.

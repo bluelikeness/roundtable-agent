@@ -28,3 +28,16 @@ login_markers:
   - 로그인
   - Sign in
   - Log in
+# 첨부(2026-11-28 노트9 Cue): 앱이 떠 있으면 공유하기를 무시한다 → 먼저 뒤로가기로 닫는다. 닫힌 앱에 공유하면
+# "보내기…" 화면(에이전트 목록 + 캡션 입력칸)이 뜬다 → 사용자 에이전트(CUE_CHAT_ROOM)를 누르면 그 대화 입력칸에
+# 파일이 붙는다(아직 보내지 않음). 이어서 평소처럼 글을 넣고 보낸다
+share_leave_first: true
+share_picker: {desc_re: '^(보내기…|보내기\.\.\.|Send to…|Send to\.\.\.|Share)$'}
+share_steps:
+  - {name_env: CUE_CHAT_ROOM}
+# 그림이 붙으면 입력줄 오른쪽 두 버튼 중 맨 오른쪽이 ↑ 전송(2026-11-28 사용자 확인, 노트9)
+send_with_attachment: rightmost_pre_row
+# 대화방(2026-11-29 노트9): 다른 에이전트 대화가 열려 있으면 왼쪽 위 "채팅" → 서랍의 에이전트 목록에서 CUE_CHAT_ROOM
+room_env: CUE_CHAT_ROOM
+room_list:
+  - {desc_re: '^(채팅|Chats?)$', clickable: true}

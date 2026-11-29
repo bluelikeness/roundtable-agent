@@ -279,8 +279,44 @@ async def test_phone_device_and_notifications(stack):
         await dev.aclose()
 
 
+async def test_short_drop_waits_for_reconnect_and_keeps_reason(stack):
+    """2026-11-28 노트9: 화면이 꺼지면 몇 분마다 몇 초씩 끊겼고, 그 틈의 상태 확인이 봇을 실행에서 빼 버렸다.
+    붙어 있던 폰이 끊기면 다시 붙기를 기다려 명령을 이어 보내고, 끊긴 이유·횟수를 기록한다."""
+    base, gw, phone = stack
+    gw.reconnect_grace_s = 10
+    old = gw.link
+    p = gw.phones[old.label]
+    old.close_reason = "하트비트 없음 45초(화면이 꺼져 휴대폰이 잠들었을 수 있음)"  # 게이트웨이가 하트비트 없음으로 닫은 것처럼
+    await old.ws.close(code=4408)
+    for _ in range(200):
+        if p.link is not old:
+            break
+        await asyncio.sleep(0.01)
+    async with _client(base) as c:
+        r = await c.post("/rpc", json={"cmd": "state", "args": {}, "timeout_s": 5})
+        assert r.status_code == 200, r.text  # 가짜 폰이 다시 붙기를 기다렸다가 보냈다
+        devs = (await c.get("/devices")).json()["devices"]
+    drop = devs[0]["last_drop"]
+    assert drop["drops_1h"] == 1 and "하트비트 없음" in drop["reason"]
+
+
+async def test_phone_gone_error_says_why(stack):
+    base, gw, phone = stack
+    gw.reconnect_grace_s = 0.5
+    p = gw.phones[gw.link.label]
+    p.note_drop("하트비트 없음 45초(화면이 꺼져 휴대폰이 잠들었을 수 있음)")
+    link, p.link = p.link, None
+    link.closed = True
+    async with _client(base) as c:
+        r = await c.post("/rpc", json={"cmd": "state", "args": {}, "timeout_s": 5})
+    assert r.status_code == 503
+    err = r.json()["error"]
+    assert "하트비트 없음" in err and "최근 1시간" in err and "다시 붙지 않음" in err
+
+
 async def test_rpc_when_phone_disconnected(stack):
     base, gw, phone = stack
+    gw.reconnect_grace_s = 0
     await gw.link.ws.close()
     for _ in range(100):
         if gw.link is None:
@@ -930,6 +966,90 @@ def test_other_chat_on_screen_is_not_reply(tmp_path):
     # 한 번 본 뒤로는 보낸 글이 밀려 올라가 안 보여도 새 글을 읽는다
     got = a._new_texts(screen(["안녕하세요, 저는 뮤즈예요", "이어지는 긴 답"]))
     assert [n.text for n in got] == ["안녕하세요, 저는 뮤즈예요", "이어지는 긴 답"]
+
+
+def test_reply_media_found_when_my_bubble_scrolled_away(tmp_path):
+    """2026-11-28 노트9 피클: 글 + 생성 카드 + 영상으로 긴 답에 내 말풍선이 화면 위로 밀려, 영상을 못 찾고 글만
+    넘겼다. 한 번 본 뒤라면 보이는 큰 노드는 모두 답이다. 한 번도 못 봤으면(다른 대화방일 수 있음) 찾지 않는다."""
+    from adapters.android_base import parse_hierarchy
+
+    def screen(with_mine: bool) -> object:
+        mine = ('<node class="android.widget.TextView" package="com.pickle.client" text="영상 만들어 줘" content-desc="" '
+                'clickable="false" bounds="[400,100][1000,180]"/>') if with_mine else ""
+        return parse_hierarchy(
+            '<hierarchy><node class="android.view.View" package="com.pickle.client" text="" content-desc="" '
+            'clickable="false" bounds="[0,0][1080,2200]">' + mine
+            + '<node class="android.widget.TextView" package="com.pickle.client" text="영상 생성 완료" content-desc="" '
+            'clickable="false" bounds="[100,300][900,380]"/>'
+            + '<node class="android.view.View" package="com.pickle.client" text="" content-desc="동영상, 0:08" '
+            'clickable="true" bounds="[100,500][900,1300]"/>'
+            + '<node class="android.widget.EditText" package="com.pickle.client" text="" content-desc="" '
+            'clickable="true" bounds="[100,1800][900,1900]"/>'
+            + "</node></hierarchy>"
+        )
+
+    a = _bot_adapter("pickle", tmp_path)
+    a._sent_norm = "영상 만들어 줘"
+    a._chat_seen = False
+    assert a._reply_media(screen(with_mine=False)) == []
+    assert [n.desc for n in a._reply_media(screen(with_mine=True))] == ["동영상, 0:08"]
+    a._chat_seen = True
+    assert [n.desc for n in a._reply_media(screen(with_mine=False))] == ["동영상, 0:08"]
+
+
+def test_cue_send_after_attachment_is_old_rightmost(tmp_path):
+    """2026-11-28 노트9 Cue: 그림을 붙이고 글을 넣으면 입력창이 위 줄로 올라가 행 규칙이 비었다. 첨부한 질문은
+    글 넣기 전 맨 오른쪽 자리(↑)를 누른다."""
+    from adapters.android_base import parse_hierarchy
+
+    def node(b: str, cls: str = "android.view.View") -> str:
+        return f'<node class="{cls}" package="ai.manus.agents" text="" content-desc="" clickable="true" bounds="{b}"/>'
+
+    root = parse_hierarchy(
+        '<hierarchy><node class="android.view.View" package="ai.manus.agents" text="" content-desc="" clickable="false" '
+        'bounds="[0,0][1080,2200]">'
+        + node("[74,911][993,1079]", "android.widget.EditText")
+        + node("[74,1087][168,1182]") + node("[796,1087][891,1182]") + node("[912,1087][1006,1182]")
+        + "</node></hierarchy>"
+    )
+    a = _bot_adapter("cue", tmp_path)
+    a._pre_bounds = [(796, 1087, 891, 1182), (912, 1087, 1006, 1182)]
+    hit = a._at_pre_rightmost(root)
+    assert hit is not None and hit.bounds.as_tuple() == (912, 1087, 1006, 1182)
+    assert a.sel.get("send_with_attachment") == "rightmost_pre_row"
+
+
+def test_room_header_and_list_item(tmp_path, monkeypatch):
+    """2026-11-29: 봇마다 "원탁" 대화방이 있으면 거기로. 머리글에 이름이 있으면 그 방이고, 목록에서는 목록을 열기
+    전에도 있던 자리(뒤 화면 머리글)를 뺀 그 이름의 항목(글만 있으면 누를 수 있는 조상)을 누른다."""
+    from adapters.android_base import parse_hierarchy
+
+    monkeypatch.delenv("MUSE_CHAT_ROOM", raising=False)
+
+    def tv(b: str, t: str) -> str:
+        return f'<node class="android.widget.TextView" package="com.facebook.aura" text="{t}" content-desc="" clickable="false" bounds="{b}"/>'
+
+    def screen(body: str) -> object:
+        return parse_hierarchy(
+            '<hierarchy><node class="android.view.View" package="com.facebook.aura" text="" content-desc="" '
+            f'clickable="false" bounds="[0,0][1080,2200]">{body}</node></hierarchy>'
+        )
+
+    a = _bot_adapter("muse", tmp_path)
+    assert a._room_name() == "원탁"  # 비우면 "원탁"
+    in_room = screen(tv("[169,133][733,193]", "원탁") + tv("[179,1816][906,1876]", "원탁에서 메시지 보내기"))
+    other = screen(tv("[169,133][733,193]", "일상"))
+    assert a._in_room(in_room, "원탁") and not a._in_room(other, "원탁")
+    panel = screen(
+        tv("[169,133][733,193]", "원탁")  # 뒤 화면 머리글(목록을 열기 전에도 있던 자리)
+        + '<node class="android.view.View" package="com.facebook.aura" text="" content-desc="" clickable="true" bounds="[26,1295][843,1407]">'
+        + tv("[52,1328][738,1388]", "원탁") + "</node>"
+    )
+    item = a._room_item(panel, "원탁", before={(169, 133, 733, 193)})
+    assert item is not None and item.bounds.as_tuple() == (26, 1295, 843, 1407)
+    assert a._room_item(screen(tv("[52,1328][738,1388]", "일상")), "원탁") is None
+    monkeypatch.setenv("MUSE_CHAT_ROOM", "회의")
+    assert a._room_name() == "회의"
 
 
 def test_chat_room_name_from_env(tmp_path, monkeypatch):

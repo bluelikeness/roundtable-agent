@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("adapters.admin")
 
+# 허브가 봇에게 보내는 글(/dm)의 대화 이름과 기다리는 시간
+DM_THREAD = "hub-dm"
+DM_TIMEOUT_S = 180
+
 
 async def _body(request: Request) -> dict[str, Any] | None:
     raw = await request.body()
@@ -74,6 +78,15 @@ def build_admin_app(adapter: "BotAdapter"):
     async def threads(request: Request) -> JSONResponse:
         return JSONResponse(adapter.list_threads())
 
+    async def dm(request: Request) -> JSONResponse:
+        """허브가 봇에게 보내는 글(바깥 입구 안내문 등). 평소 ask 와 같은 길로 보내고 AskResult 를 돌려준다."""
+        body = await _body(request)
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            return _bad("text 는 1~8000자 문자열이어야 합니다")
+        res = await adapter.ask(text, DM_THREAD, timeout_s=DM_TIMEOUT_S)
+        return JSONResponse(res.model_dump())
+
     async def logs(request: Request) -> JSONResponse:
         return JSONResponse(adapter.list_logs(request.query_params.get("since")))
 
@@ -95,6 +108,7 @@ def build_admin_app(adapter: "BotAdapter"):
         Route("/disable", disable, methods=["POST"]),
         Route("/threads", threads, methods=["GET"]),
         Route("/logs", logs, methods=["GET"]),
+        Route("/dm", dm, methods=["POST"]),
         Route("/images/{image_id}", image, methods=["GET"]),
     ]
     return HubTokenGuard(Starlette(routes=routes), adapter.token)
