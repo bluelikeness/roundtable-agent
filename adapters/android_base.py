@@ -575,12 +575,25 @@ class AndroidAdapter(BotAdapter):
     SYSTEM_WINDOW_PKGS = ("android", "com.android.permissioncontroller", "com.google.android.permissioncontroller",
                           "com.android.packageinstaller", "com.google.android.packageinstaller")
 
+    # 근접 센서가 가려지면 시스템이 화면 전체를 덮는 창(삼성 "오동작 방지 필터"). 이 창이 뜨면 앱 화면을 읽을 수
+    # 없어 "입력창을 찾지 못함(셀렉터 확인 필요)" 처럼 엉뚱한 이유로 실패했다(2026-11-30 노트9)
+    TOUCH_GUARD_RE = re.compile(r"^\s*(오동작 방지 필터|Accidental touch protection)\s*$", re.I)
+
     async def tree(self) -> UiNode:
         try:
             root = parse_hierarchy(await self.device.dump())
         except ET.ParseError as e:
             raise BackendDown(f"접근성 트리를 읽지 못함: {e}") from e
+        if self.phone_mode and self.touch_guarded(root):
+            raise BackendDown("휴대폰 근접 센서가 가려져 '오동작 방지' 화면이 떠 있음(휴대폰 윗부분을 비워야 함)")
         return self.own_windows(root) if self.phone_mode else root
+
+    def touch_guarded(self, root: UiNode) -> bool:
+        """화면이 시스템의 오동작 방지 창에 덮여 있는지(그 창의 제목 글로 안다. 봇 앱 창 안의 글은 보지 않는다)."""
+        return any(
+            w.package != self.android.package and any(self.TOUCH_GUARD_RE.match(n.text or "") for n in w.walk())
+            for w in root.children
+        )
 
     def own_windows(self, root: UiNode) -> UiNode:
         """휴대폰: 이 앱의 창만 남긴다(맨 위 노드 하나가 창 하나).
