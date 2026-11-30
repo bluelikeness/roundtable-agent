@@ -857,6 +857,36 @@ def test_cue_note9_button_row_stays_when_input_grows_up(tmp_path):
     assert a._grown_row_rightmost(row).bounds.as_tuple() == (917, 1092, 1012, 1187)
 
 
+async def test_touch_guard_overlay_reports_clear_reason(tmp_path):
+    """2026-11-30 노트9: 근접 센서가 가려져 "오동작 방지 필터" 창이 화면을 덮으면, 셀렉터 탓이 아니라 그 이유로
+    실패한다. 봇 앱 창 안에 같은 글이 있어도(답 내용) 오동작 방지 창으로 보지 않는다."""
+    from adapters.android_base import parse_hierarchy
+    from adapters.base import BackendDown
+
+    def win(pkg: str, text: str) -> str:
+        return (
+            f'<node class="android.widget.FrameLayout" package="{pkg}" text="" content-desc="" clickable="false" '
+            f'bounds="[0,0][1080,2220]"><node class="android.widget.TextView" package="{pkg}" text="{text}" '
+            'content-desc="" clickable="false" bounds="[344,441][736,519]"/></node>'
+        )
+
+    a = _bot_adapter("cue", tmp_path)
+    guard = "<hierarchy>" + win("com.android.systemui", "오동작 방지 필터") + "</hierarchy>"
+    assert a.touch_guarded(parse_hierarchy(guard))
+
+    class Dev:  # wait_notification 이 있으면 휴대폰(phone_mode)
+        async def dump(self) -> str:
+            return guard
+
+        async def wait_notification(self, *a):
+            return [], 0
+
+    a.device = Dev()
+    with pytest.raises(BackendDown, match="근접 센서"):
+        await a.tree()
+    assert not a.touch_guarded(parse_hierarchy("<hierarchy>" + win("ai.manus.agents", "오동작 방지 필터") + "</hierarchy>"))
+
+
 def test_is_own_ignores_read_receipt():
     """2026-11-30 노트9 Cue: 내 말풍선이 "시각 + 보낸 글 + 읽음" 한 덩어리다."""
     assert is_own("12:09 오후 확인이라고 답해 줘 읽음", "확인이라고 답해 줘")
