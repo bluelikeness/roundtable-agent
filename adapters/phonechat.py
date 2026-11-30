@@ -139,12 +139,20 @@ _STAMP_RE = re.compile(
 )
 
 
+# 내 말풍선 끝의 읽음 표시(정규화한 글 기준: 앞에 공백 하나)
+_RECEIPT_RE = re.compile(r" (읽음|안 ?읽음|Read|Seen|Delivered|전송됨)$")
+
+
 def is_own(got: str, want: str) -> bool:
     """정규화한 노드 글이 내가 보낸 글(말풍선)인지. 말풍선에 시각이 붙어 한 덩어리인 앱이 있다
     (Cue: "어제 7:20 오후 + 줄바꿈 + 보낸 글"). 붙은 것이 시각일 때만 인정한다("echo: 보낸 글" 같은
-    답을 내 글로 오인하지 않게). 긴 메시지는 말풍선에서 잘릴 수 있어 앞부분으로도 비교한다."""
+    답을 내 글로 오인하지 않게). 긴 메시지는 말풍선에서 잘릴 수 있어 앞부분으로도 비교한다.
+    읽음 표시가 뒤에 붙기도 한다(2026-11-30 노트9 Cue: "12:09 오후 + 보낸 글 + 읽음") → 떼고 본다."""
     if not got or not want:
         return False
+    m = _RECEIPT_RE.search(got)
+    if m and not _RECEIPT_RE.search(want):
+        got = got[: m.start()]
     if got == want:
         return True
     if got.endswith(" " + want) and _STAMP_RE.fullmatch(got[: -len(want) - 1]):
@@ -800,7 +808,14 @@ class PhoneChatAdapter(AndroidAdapter):
         out = [n for n in nodes if f.top - pad <= n.bounds.center[1] <= f.bottom + pad]
         if out:
             return out
-        return self._input_box_buttons(now, f, nodes) if now is not None else []
+        out = self._input_box_buttons(now, f, nodes) if now is not None else []
+        if out or self._pre_field is None or f == self._pre_field:
+            return out
+        # 3) 글을 넣자 글 칸만 위로 커지고 버튼 줄은 글 넣기 전 입력줄 자리에 남는 앱. 감싼 틀도 없다
+        #    (2026-11-30 노트9 Cue: 26자 글에 글 칸 1084~1192 → 972~1079, 버튼은 그대로 1092~1187)
+        p = self._pre_field
+        ppad = max(20, (p.bottom - p.top) // 4)
+        return [n for n in nodes if p.top - ppad <= n.bounds.center[1] <= p.bottom + ppad and n.bounds.top >= f.bottom]
 
     @staticmethod
     def _input_box_buttons(field: UiNode, f: Bounds, nodes: list[UiNode]) -> list[UiNode]:

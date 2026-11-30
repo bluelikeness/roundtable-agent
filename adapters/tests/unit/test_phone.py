@@ -827,6 +827,44 @@ def test_cue_button_row_below_multiline_input(tmp_path):
     assert [n.bounds.as_tuple() for n in row] == [(1238, 1573, 1373, 1708)]
 
 
+def test_cue_note9_button_row_stays_when_input_grows_up(tmp_path):
+    """2026-11-30 노트9 Cue: 26자 글을 넣자 글 칸이 위(972~1079)로 커지고, 버튼 줄은 글 넣기 전 입력줄
+    자리(1092~1187)에 남는다. 감싼 틀이 없어도 그 자리의 버튼 줄을 보고, 트리 규칙으로 맨 오른쪽 ↑ 를 고른다."""
+    from adapters.android_base import Bounds, parse_hierarchy
+
+    def node(cls: str, b: str, click: str = "true", inner: str = "") -> str:
+        return f'<node class="{cls}" package="ai.manus.agents" text="" content-desc="" clickable="{click}" bounds="{b}">{inner}</node>'
+
+    xml = (
+        "<hierarchy>"
+        + node(
+            "android.view.View",
+            "[0,0][1080,2220]",
+            "false",
+            node("android.view.View", "[74,972][993,1079]", "true", node("android.widget.EditText", "[74,972][993,1079]"))
+            + node("android.widget.ImageView", "[68,1092][163,1187]")
+            + node("android.widget.ImageView", "[800,1092][895,1187]")
+            + node("android.widget.ImageView", "[917,1092][1012,1187]")
+            + node("android.view.View", "[600,1900][1000,2100]"),  # 아래 다른 버튼
+        )
+        + "</hierarchy>"
+    )
+    a = _bot_adapter("cue", tmp_path)
+    a._pre_field = Bounds(152, 1084, 907, 1192)
+    a._pre_bounds = [(917, 1092, 1012, 1187)]
+    row = a._row_buttons(parse_hierarchy(xml))
+    assert sorted(n.bounds.as_tuple() for n in row) == [(800, 1092, 895, 1187), (917, 1092, 1012, 1187)]
+    assert a._grown_row_rightmost(row).bounds.as_tuple() == (917, 1092, 1012, 1187)
+
+
+def test_is_own_ignores_read_receipt():
+    """2026-11-30 노트9 Cue: 내 말풍선이 "시각 + 보낸 글 + 읽음" 한 덩어리다."""
+    assert is_own("12:09 오후 확인이라고 답해 줘 읽음", "확인이라고 답해 줘")
+    assert is_own("확인이라고 답해 줘 Read", "확인이라고 답해 줘")
+    assert not is_own("네, 확인이라고 답해 줘 읽음", "확인이라고 답해 줘")
+    assert is_own("다 읽음", "다 읽음")
+
+
 def test_tablet_popup_only_own_app_window(tmp_path):
     """2026-11-18 갤럭시 탭 S9 울트라: 여러 앱을 팝업으로 함께 띄우면 트리에 다른 앱 창이 섞인다.
     휴대폰에서는 이 앱 창(과 시스템 창)만 보고, 워커로 보내는 셀렉터도 이 앱으로 한정한다. 피클의 좌표 대비책은
