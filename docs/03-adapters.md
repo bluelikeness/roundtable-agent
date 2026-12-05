@@ -357,3 +357,19 @@ mock:
 - [ ] 뮤즈 VPN 경유 로그인이 계정 지역 체크를 통과하는지 (요구사항 미결과 동일)
 - [ ] 피클 `on_demand` 모드의 부팅 지연을 Claude Code 타임아웃 안에 어떻게 넣을지 — `status`가 `booting`을 돌려주고 Claude가 기다리게 할지, 허브가 미리 깨울지
 - [x] `images[]` 로컬 경로를 UI가 어떻게 받을지 — 5장 `GET /images/<id>` + 허브 프록시로 결정
+
+## 12. Claude API 어댑터 (화면 없는 봇)
+
+화면을 조작하지 않고 Anthropic Messages API 를 불러 답하는 봇(`adapters/claude/`). 훅 다섯 개는 그대로 쓰고, 계약(2·3장)도 바꾸지 않는다. ChatGPT·Gemini 같은 다른 API 봇도 이 모양을 따른다.
+
+| 항목 | 내용 |
+|---|---|
+| 보내기 | `_send` 는 대화 기록에 질문을 덧붙이고 API 호출을 배경 태스크로 띄운다(send_s 안에 끝나야 하므로). `_collect` 가 끝난 답을 돌려준다. 답은 한 번에 오므로 침묵 판정(`reply_quiet_s`)은 0 |
+| 재전송 | 베이스의 blind_resend 가 같은 글을 다시 보내면, 그 글을 묻는 중인 호출이 있으면 새로 부르지 않는다(로그에는 retried 로 남는다). 요금이 두 번 나가지 않는다 |
+| 대화 기록 | `thread.data["history"]` 에 Messages 형식으로 쌓아 매번 함께 보낸다. 덧붙이기만 한다: 응답 블록(생각·fallback 포함)은 받은 그대로 두고, 답을 못 받은 마지막 질문만 다음 질문 때 지운다. `reset` 이면 스레드째 지운다 |
+| 요청 | 모델 `claude-opus-5-5`, `output_config.effort` 기본 `medium`, 자동 프롬프트 캐시, 안전 분류기 거절 시 server-side fallback(`fallbacks: "default"`). Opus 5.5 는 생각을 끌 수 없어 `thinking` 은 보내지 않는다. 바꿀 값은 `config.yaml` 의 `claude:` |
+| 표기 | 답 안의 `[버튼: X]` → `buttons`, `[확정: 요약]` → `confirmation_required`(action_id `btn_confirm`). system 프롬프트가 이 표기를 알려 준다. `[tap:]` 은 "X 를 골랐습니다" 라는 글로 보낸다 |
+| 로그인 | 로그인 상태 = API 키. compose secret `anthropic_api_key`(값은 `.env` 의 `ANTHROPIC_API_KEY`). 없거나 401·403 이면 `login_required`. 화면에서 키를 받지 않는다: 코드 로그인의 submit 은 키를 다시 확인만 한다. `/probe` 는 `models.retrieve` 로 토큰 없이 확인 |
+| 오류 | 429 → `rate_limited`, 그 밖의 API·연결 오류 → `unavailable`. 거절(`stop_reason: refusal`)은 실패가 아니라 그 사실을 적은 답으로 돌려준다 |
+| 첨부·이미지 | 아직 받지 않는다(`accepts_files` 빈 값 → `unsupported`). 이미지·PDF 를 Messages 블록으로 넣는 일은 다음 작업 |
+| 계약 테스트 | 가짜 API(`adapters/testing/fake_anthropic.py`)에 붙인 `claude-fake`. 키 만료는 가짜 API 가 401 을 내게 해서 만든다. 실제 API 는 사람이 DM 으로 확인한다 |

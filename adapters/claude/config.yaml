@@ -1,0 +1,12 @@
+name: claude
+description: |
+  Anthropic Claude(API). 일반 지식·글쓰기·요약·번역·추론·코드 설명에 강한 범용 AI.
+  앱·웹을 조작하는 에이전트가 아니라 답만 한다(예약·주문·검색 실행·실시간 정보 없음).
+  보통 5~40초 걸린다. 한국어로 물으면 한국어로 답한다. 첨부는 아직 받지 않는다.
+timeouts: {default_s: 180, send_s: 15}
+queue: {max_depth: 5, max_wait_s: 120}
+claude:
+  model: claude-opus-5-5
+  effort: medium
+  max_tokens: 16000
+  fallbacks: true

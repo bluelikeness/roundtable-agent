@@ -50,7 +50,7 @@ Write in a **room** on the web page as you would to a person. Claude decides whi
 Up to 5 files per message, 100 MB each, kept on the server for 30 days. The phone assistants (Pickle, Muse) accept any file type (refused if the assistant app's Share doesn't take
 that type): the worker puts files into the assistant app with Android's Share, and brings back images in the answer by pressing the app's own save button, plus photos, videos,
 audio and downloaded files the app saved on the phone (allow "photos and videos" in the worker
-app; on Android 11+ also turn on "all files access" to bring back downloaded documents). Cue accepts any file type too (attached in the agent chat named by `CUE_CHAT_ROOM` in `.env`). Vooy doesn't take files yet, because its app does not accept the share sheet.
+app; on Android 11+ also turn on "all files access" to bring back downloaded documents). Cue accepts any file type too (attached in the agent chat named by `CUE_CHAT_ROOM` in `.env`). Vooy doesn't take files yet, because its app does not accept the share sheet. Claude (API) doesn't take files yet either.
 
 ### ⚡ It runs in real time
 
@@ -79,8 +79,10 @@ flowchart LR
   PH --> B2["🎨 Muse"]
   PH --> B3["🧭 Vooy"]
   PH --> B4["🤖 Cue"]
+  CH -->|"straight to the API"| B5["✳️ Claude (API)"]
   B1 & B2 & B3 & B4 -->|"answers"| PH
   PH -->|"answers"| CH
+  B5 -->|"answers"| CH
   CH -->|"summary · comparison · next step"| ME
 ```
 
@@ -243,6 +245,8 @@ flowchart TB
 | ⑥ | `docker compose up -d --build`, then check the bot panel | In a room: "say hi to the new assistant" |
 
 **Apps on another phone** (say, Pickle on a tablet) can join the same rooms. Several phones connect to one server at once. When you copy the service in ④, set `PHONE_DEVICE` to part of that phone's name (e.g. `SM-X910`), and register it in ⑤ under a different name (e.g. `pickle-tab`). A phone's name is "model · first 6 characters of its device ID", so two phones of the same model are told apart. Without `PHONE_DEVICE` the adapter uses the default phone chosen in the web bot panel. Full example: [phone worker design, section 12](docs/proposals/phone-worker.md).
+
+**Assistants that join over an API** work too. They answer by calling an API, with no phone or app, so steps ① and ③ don't apply. Today there is **Claude (API)** (`adapters/claude/`, nickname 클로드). Put `ANTHROPIC_API_KEY` in `.env` and run `docker compose up -d --build claude`; it shows up in the bot panel. With an empty or rejected key it shows as "login required". Change the model and thinking depth under `claude:` in `adapters/claude/config.yaml` (default `claude-opus-5-5`, `effort: medium`). It only answers (it does not operate apps), and API usage is billed. ChatGPT and Gemini can join the same way ([adapter design, section 12](docs/03-adapters.md)).
 
 The profile card (`description`) *is* the assistant's identity — see [section 3](#3-giving-each-assistant-an-identity).
 
