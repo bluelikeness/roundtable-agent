@@ -18,3 +18,8 @@ bots:
     mcp_url: http://cue:9000/mcp
     admin_url: http://cue:9100
     aliases: [큐]
+  # Claude API(화면 없음). 키는 .env 의 ANTHROPIC_API_KEY
+  - name: claude
+    mcp_url: http://claude:9000/mcp
+    admin_url: http://claude:9100
+    aliases: [클로드]

@@ -206,6 +206,41 @@ class LiveVooyDriver(MockDriver):
         pytest.skip("실봇 로그인 만료는 사람이 로그아웃·재로그인해야 해서 자동으로 만들지 않음")
 
 
+FAKE_ANTHROPIC_URL = os.environ.get("CONTRACT_FAKE_ANTHROPIC", "http://127.0.0.1:9198")
+
+
+@dataclass
+class FakeClaudeDriver(MockDriver):
+    """Claude API 어댑터 + 가짜 Anthropic API(adapters/testing/fake_anthropic.py).
+
+    로그인 상태 = API 키. 만료는 가짜 API 가 키를 거부(401)하게 해서 만든다. 첨부·이미지는 아직 받지 않는다.
+    """
+
+    def file_text(self) -> str | None:
+        return None
+
+    def image_text(self) -> str | None:
+        return None
+
+    def normal_text(self, s: str) -> str:
+        return s
+
+    def slow_text(self, s: str) -> str:
+        return f"[claude:slow] {s}"
+
+    def buttons_text(self) -> str:
+        return "[claude:buttons] 강남 식당 추천해줘"
+
+    def confirm_text(self) -> str:
+        return "[claude:confirm] 기차표 결제해줘"
+
+    def expire_login(self) -> None:
+        httpx.post(f"{FAKE_ANTHROPIC_URL}/_fake/auth", json={"broken": True}, timeout=5).raise_for_status()
+
+    def restore_login(self) -> None:
+        httpx.post(f"{FAKE_ANTHROPIC_URL}/_fake/auth", json={"broken": False}, timeout=5).raise_for_status()
+
+
 @dataclass
 class Target:
     name: str
@@ -240,6 +275,7 @@ KNOWN = {
     "vooy-phone": (9006, 9106),
     "pickle-phone": (9009, 9109),
     "muse-phone": (9010, 9110),
+    "claude-fake": (9013, 9113),
 }
 DRIVERS = {
     "vooy-fake": FakeVooyDriver,
@@ -247,11 +283,12 @@ DRIVERS = {
     "vooy-phone": PhoneVooyDriver,
     "pickle-phone": lambda service: PhoneChatDriver(service=service, phone_service="fake-phone-pickle", app_dir="/data/fake-client"),
     "muse-phone": lambda service: PhoneChatDriver(service=service, phone_service="fake-phone-muse", app_dir="/data/fake-aura"),
+    "claude-fake": FakeClaudeDriver,
 }
 
 
 def _targets() -> list[Target]:
-    names = [n.strip() for n in os.environ.get("CONTRACT_TARGETS", "mock-a,mock-b,mock-c,vooy-fake,vooy-phone,pickle-phone,muse-phone").split(",") if n.strip()]
+    names = [n.strip() for n in os.environ.get("CONTRACT_TARGETS", "mock-a,mock-b,mock-c,vooy-fake,vooy-phone,pickle-phone,muse-phone,claude-fake").split(",") if n.strip()]
     out = []
     for n in names:
         if n not in KNOWN:

@@ -39,6 +39,11 @@ services:
     ports:
       - "127.0.0.1:9011:9000"
       - "127.0.0.1:9111:9100"
+  # Claude API 어댑터: MCP 9012, 관리 HTTP 9112
+  claude:
+    ports:
+      - "127.0.0.1:9012:9000"
+      - "127.0.0.1:9112:9100"
   # 폰 게이트웨이 내부 API(허브 토큰). 휴대폰은 web 의 /phone/ws 로 붙는다
   phone-gateway:
     ports:
