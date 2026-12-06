@@ -216,8 +216,44 @@ services:
   vooy:
     environment:
       HUB_WEBHOOK_URL: http://webhook-sink:8000/internal/bot-status
+  # Claude API 어댑터를 가짜 Anthropic API(adapters/testing/fake_anthropic.py)에 붙인다. 키는 테스트 전용 값
+  fake-anthropic:
+    build:
+      context: ./adapters
+      dockerfile: claude/Dockerfile
+    command: ["python", "-m", "adapters.testing.fake_anthropic"]
+    environment:
+      FAKE_ANTHROPIC_KEY: test-key-not-real
+      FAKE_ANTHROPIC_LATENCY_S: "1.5"
+    ports:
+      - "127.0.0.1:9198:8000"
+  claude-fake:
+    build:
+      context: ./adapters
+      dockerfile: claude/Dockerfile
+    environment:
+      ADAPTER_NAME: claude-fake
+      HUB_WEBHOOK_URL: http://webhook-sink:8000/internal/bot-status
+      ANTHROPIC_BASE_URL: http://fake-anthropic:8000
+      ANTHROPIC_API_KEY: test-key-not-real
+      ANTHROPIC_API_KEY_FILE: /nonexistent
+    secrets:
+      - hub_adapter_token
+    volumes:
+      - claude-fake-data:/data
+    ports:
+      - "127.0.0.1:9013:9000"
+      - "127.0.0.1:9113:9100"
+    depends_on:
+      - fake-anthropic
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://localhost:9100/health', headers={'X-Hub-Token': open('/run/secrets/hub_adapter_token').read().strip()}))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
 volumes:
+  claude-fake-data:
   vooy-fake-data:
   vooy-phone-data:
   pickle-phone-data:

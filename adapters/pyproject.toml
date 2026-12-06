@@ -29,6 +29,9 @@ android = [
     "uiautomator2==3.7.1",
     "pillow>=10.4",
 ]
+claude = [
+    "anthropic>=1.0",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

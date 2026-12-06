@@ -220,10 +220,33 @@ services:
     volumes:
       - cue-data:/data
 
+  # Claude API 어댑터(화면 없음). 키는 .env 의 ANTHROPIC_API_KEY → secret. 비어 있으면 login_required 로 뜬다
+  claude:
+    build:
+      context: ./adapters
+      dockerfile: claude/Dockerfile
+    secrets:
+      - hub_adapter_token
+      - anthropic_api_key
+    environment:
+      HUB_WEBHOOK_URL: http://hub-api:8000/internal/bot-status
+    volumes:
+      # 스레드별 대화 기록. 키는 여기 두지 않는다
+      - claude-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://localhost:9100/health', headers={'X-Hub-Token': open('/run/secrets/hub_adapter_token').read().strip()}))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
 # 허브↔어댑터·러너 공유 토큰(X-Hub-Token). 값은 .env 의 HUB_ADAPTER_TOKEN
 secrets:
   hub_adapter_token:
     environment: HUB_ADAPTER_TOKEN
+  # Claude API 어댑터 키. 값은 .env 의 ANTHROPIC_API_KEY
+  anthropic_api_key:
+    environment: ANTHROPIC_API_KEY
   # 휴대폰 워커 기기 토큰. 값은 .env 의 PHONE_DEVICE_TOKEN
   phone_device_token:
     environment: PHONE_DEVICE_TOKEN
@@ -239,5 +262,6 @@ volumes:
   pickle-data:
   muse-data:
   cue-data:
+  claude-data:
   phone-gateway-data:
   edge-data:
