@@ -364,6 +364,70 @@ Stable contracts: the adapter `ask`/`status` schemas (docs/03), the WebSocket ev
 
 ---
 
+## Roadmap: Grok (xAI) integration
+
+> **Status: Planned — Building with Grok.** Nothing in this section is implemented yet. It is the design we intend to build next, written down so it can be reviewed before any code lands; none of it should be read as a shipped feature.
+
+Roundtable already seats two kinds of participants: apps that the worker drives on your phone (`adapters/pickle`, `adapters/muse`, `adapters/cue` plus the worker in `phone/`) and a model that answers straight over an API (`adapters/claude`). Grok adds a **second model family** — and three different surfaces to reach it through. The goal is not "one more assistant". It is a chair that can **check its own reasoning against a model built by someone else**, and a file pipeline that can **make** images, video and speech instead of only passing them along.
+
+| # | Piece | Where it lands | What it adds | Status |
+|---|---|---|---|---|
+| 1 | **Grok API adapter** | `adapters/grok_api/` | Grok answers as an independent MCP participant so Claude (the chair) can run multi-model debate and cross-verification | Planned |
+| 2 | **Grok app & Grok Bot adapter** | `adapters/grok/` + `phone/` | The Grok app through the existing accessibility worker, and Grok Bot through the agent relay | Planned |
+| 3 | **Grok Imagine & Voice relay** | the 📎 file pipeline | Generation of images, video and speech inside the relay, handed on to the other assistants | Planned |
+
+```mermaid
+flowchart LR
+  CH["🪑 Claude<br/>the chair"] -->|"MCP ask"| GA["⚡ Grok API<br/>adapters/grok_api"]
+  CH -->|"screen commands"| PH["📱 Worker"]
+  PH -->|"opens and types"| GX["⚡ Grok app"]
+  CH -->|"agent relay<br/>inbox token"| GB["⚡ Grok Bot"]
+  CH -->|"📎 file relay"| GI["⚡ Grok Imagine · Voice"]
+  GA & GX & GB & GI -->|"answers · files"| CH
+```
+
+### ① Grok API adapter (`adapters/grok_api`)
+
+The same shape as `adapters/claude`: a small MCP server that implements the existing `ask` / `status` contract, its own `config.yaml` (model, effort, timeouts, queue), one service block in `docker-compose.yml` and one line in `hub/bots.yaml`. No phone and no app screen are in the way, so it answers in seconds and can take part in every mode a room already has.
+
+What that adds to a room:
+
+- **Cross-checking by default.** "Everyone, check this" can put Claude (API) and Grok (API) side by side; the chair is instructed to mark where the two models agree, where they differ, and which one it trusts and why — instead of averaging them into one confident-sounding answer.
+- **A critic that is not the chair.** "Grok, find the weak point in Claude's plan" gives the chair a review from a model family outside its own; Claude then revises or defends, citing the objection by name.
+- **A cheap second opinion before an errand.** When a phone assistant is about to be sent on a slow task, the room can stress-test the request with a fast API participant first, so a misunderstanding is caught before minutes of app-driving are spent on it.
+
+`XAI_API_KEY` goes in `.env`; usage is billed per token, and the profile card says so, the way the Claude adapter's does.
+
+### ② Grok app & Grok Bot adapter
+
+Grok is also reachable as an app and as an agent that works on its own computer. Both routes reuse what the repository already has, which is why the estimate for them is small:
+
+| Route | Reuses | Planned change |
+|---|---|---|
+| **Grok app** | `adapters/pickle/` as the template (`config.yaml`, and `selectors.yaml` with the input box, send button and non-answer text such as timestamps), the worker in `phone/`, and the gateway's `PHONE_WATCH_PKGS` | One adapter folder, its app package added to the watch list, and a `PHONE_DEVICE` value if it runs on a phone of its own |
+| **Grok Bot** | The inbox (`POST /api/inbox`, per-assistant × device tokens, a result URL to poll) that already lets an outside agent post into a room and collect the answer | A Grok Bot side relay that uses that token to take a task with the room's context, work on it, and report back — including as a **late answer** when it takes minutes |
+
+The app route behaves like Pickle or Muse: the room writes into the app's chat and reads the reply, files go both ways through Android Share (`accepts_files: ["*"]`), and a long task can be followed up to 30 minutes. The Bot route differs in one important way: the work happens away from the room, so its answer is asynchronous by nature — the room shows the bubble as "answering…" and fills it in when the report arrives.
+
+Driving another company's app through accessibility is still unofficial, and Grok's terms apply to the app route exactly as they do to the others (see [Safety](#7-safety)).
+
+### ③ Grok Imagine & Voice in the file relay
+
+The 📎 pipeline already carries files: up to 5 per message, 100 MB each, 30 days on the server, an adapter that accepts files receives them, and any file an assistant produces comes back as an attachment the chair can hand to the next assistant. The planned multimodal step uses Grok's generation and voice models *inside* that pipe:
+
+- **Imagine (image and video).** A photo attached to the room is passed to Grok Imagine with the room's instruction; the image or short video it returns becomes the attachment in the answer, and the chair relays it to the next assistant — the same path a phone assistant's video takes today. "Make a teaser from this photo and get Muse's review" needs no new plumbing beyond the adapter.
+- **Voice.** An attached voice note is transcribed before it reaches text-only participants (Claude API and Vooy do not take files yet), and a finished summary can be read back as speech and delivered as an audio file. That lets a room carry an idea from a spoken note to a produced clip without leaving it.
+
+Imagine and Voice are billed like the rest of the API, so the adapter reports that usage on the bot panel; the chair's rule "ask before anything that costs money" is unchanged.
+
+### What this roadmap does not claim
+
+- Nothing above is implemented. `adapters/grok_api/` and `adapters/grok/` do not exist yet, and no Grok model answers in a room today.
+- No new contract per model: Grok joins through the same `ask` / `status` schema as every other adapter, so the hub, runner and web code stay untouched.
+- No attempt to work around Grok's rate limits or sign-in requirements. Each participant keeps its own account, and the single-user nature of the project is unchanged.
+
+---
+
 ## License
 
 [MIT](LICENSE) — covers the whole repository, including the phone worker in `phone/`.
